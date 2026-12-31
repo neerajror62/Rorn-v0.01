@@ -1,0 +1,55 @@
+tokio main :: println!("runtime chal raha hai");
+runtime builder :: let t = tokio::task::spawn_blocking(|| { let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap(); rt.block_on(async { 1 }) }); println!("{}", t.await.unwrap());
+spawn task :: let h = tokio::spawn(async { 2 + 2 }); println!("{}", h.await.unwrap());
+join macro :: let (a, b) = tokio::join!(async { 1 }, async { 2 }); println!("{}", a + b);
+try join :: let r: Result<(u8, u8), String> = tokio::try_join!(async { Ok(1) }, async { Err("fail".to_string()) }); println!("{r:?}");
+join set :: let mut set = tokio::task::JoinSet::new(); for i in 0..3 { set.spawn(async move { i * 2 }); } while let Some(r) = set.join_next().await { println!("{}", r.unwrap()) }
+abort task :: let h = tokio::spawn(std::future::pending::<()>()); h.abort(); println!("{}", h.await.unwrap_err().is_cancelled());
+abort handle :: let h = tokio::spawn(std::future::pending::<()>()); let a = h.abort_handle(); a.abort(); println!("{}", h.await.is_err());
+task panic :: let h = tokio::spawn(async { panic!("boom") }); let r: Result<(), _> = h.await; println!("{}", r.unwrap_err().is_panic());
+yield now :: tokio::task::yield_now().await; println!("yield hua");
+spawn blocking :: let n = tokio::task::spawn_blocking(|| (1..=100).sum::<u32>()).await.unwrap(); println!("{n}");
+local set :: let set = tokio::task::LocalSet::new(); set.run_until(async { let v = std::rc::Rc::new(1); tokio::task::spawn_local(async move { println!("{v}") }).await.unwrap(); }).await;
+sleep :: use tokio::time::{sleep, Duration}; sleep(Duration::from_millis(5)).await; println!("done");
+timeout :: use tokio::time::{sleep, timeout, Duration}; let r = timeout(Duration::from_millis(5), sleep(Duration::from_secs(1))).await; println!("{}", r.is_err());
+interval :: let mut t = tokio::time::interval(std::time::Duration::from_millis(5)); for i in 0..3 { t.tick().await; println!("{i}") }
+instant :: let start = tokio::time::Instant::now(); tokio::time::sleep(std::time::Duration::from_millis(2)).await; println!("{}", start.elapsed().as_millis() >= 2);
+sleep until :: let at = tokio::time::Instant::now() + std::time::Duration::from_millis(2); tokio::time::sleep_until(at).await; println!("done");
+select :: tokio::select! { _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => println!("slow"), _ = async {} => println!("fast") }
+select biased :: tokio::select! { biased; _ = async {} => println!("pehla"), _ = async {} => println!("doosra") }
+select loop :: let (tx, mut rx) = tokio::sync::mpsc::channel(4); tx.send(1).await.unwrap(); drop(tx); loop { tokio::select! { m = rx.recv() => match m { Some(v) => println!("{v}"), None => break } } }
+mpsc channel :: let (tx, mut rx) = tokio::sync::mpsc::channel(8); tokio::spawn(async move { tx.send("hi").await.unwrap() }); println!("{:?}", rx.recv().await);
+unbounded channel :: let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel(); tx.send(1).unwrap(); println!("{:?}", rx.recv().await);
+try send :: let (tx, _rx) = tokio::sync::mpsc::channel(1); tx.try_send(1).unwrap(); println!("{}", tx.try_send(2).is_err());
+recv many :: let (tx, mut rx) = tokio::sync::mpsc::channel(4); tx.send(1).await.unwrap(); tx.send(2).await.unwrap(); let mut buf = Vec::new(); rx.recv_many(&mut buf, 10).await; println!("{buf:?}");
+oneshot :: let (tx, rx) = tokio::sync::oneshot::channel(); tokio::spawn(async move { let _ = tx.send(42); }); println!("{}", rx.await.unwrap());
+broadcast :: let (tx, mut a) = tokio::sync::broadcast::channel(4); let mut b = tx.subscribe(); tx.send(7).unwrap(); println!("{} {}", a.recv().await.unwrap(), b.recv().await.unwrap());
+watch :: let (tx, mut rx) = tokio::sync::watch::channel(0); tx.send(1).unwrap(); rx.changed().await.unwrap(); println!("{}", *rx.borrow());
+mutex :: let m = tokio::sync::Mutex::new(0); *m.lock().await += 1; println!("{}", *m.lock().await);
+rwlock :: let l = tokio::sync::RwLock::new(1); { println!("{}", *l.read().await); } *l.write().await = 2; println!("{}", *l.read().await);
+semaphore :: let s = tokio::sync::Semaphore::new(2); let _p = s.acquire().await.unwrap(); println!("{}", s.available_permits());
+owned semaphore :: let s = std::sync::Arc::new(tokio::sync::Semaphore::new(1)); let p = s.clone().acquire_owned().await.unwrap(); tokio::spawn(async move { drop(p) }).await.unwrap(); println!("{}", s.available_permits());
+notify :: let n = std::sync::Arc::new(tokio::sync::Notify::new()); let m = n.clone(); tokio::spawn(async move { m.notify_one() }); n.notified().await; println!("notified");
+barrier :: let b = std::sync::Arc::new(tokio::sync::Barrier::new(2)); let c = b.clone(); let h = tokio::spawn(async move { c.wait().await; }); b.wait().await; h.await.unwrap(); println!("both");
+once cell :: static C: tokio::sync::OnceCell<u8> = tokio::sync::OnceCell::const_new(); println!("{}", C.get_or_init(|| async { 5 }).await);
+arc shared state :: let n = std::sync::Arc::new(std::sync::Mutex::new(0)); let mut set = tokio::task::JoinSet::new(); for _ in 0..4 { let n = n.clone(); set.spawn(async move { *n.lock().unwrap() += 1; }); } while set.join_next().await.is_some() {} println!("{}", n.lock().unwrap());
+fs write read :: let p = std::env::temp_dir().join(format!("t{}.txt", std::process::id())); tokio::fs::write(&p, "hi").await.unwrap(); println!("{}", tokio::fs::read_to_string(&p).await.unwrap()); tokio::fs::remove_file(p).await.unwrap();
+fs create dir :: let d = std::env::temp_dir().join(format!("td{}", std::process::id())); tokio::fs::create_dir_all(&d).await.unwrap(); println!("{}", tokio::fs::metadata(&d).await.unwrap().is_dir()); tokio::fs::remove_dir_all(d).await.unwrap();
+fs read dir :: let mut d = tokio::fs::read_dir(".").await.unwrap(); if let Some(e) = d.next_entry().await.unwrap() { println!("{:?}", e.file_name()) }
+async read :: use tokio::io::AsyncReadExt; let mut s = String::new(); "data".as_bytes().read_to_string(&mut s).await.unwrap(); println!("{s}");
+async write :: use tokio::io::AsyncWriteExt; let mut v = Vec::new(); v.write_all(b"ok").await.unwrap(); println!("{v:?}");
+buffered lines :: use tokio::io::AsyncBufReadExt; let mut l = tokio::io::BufReader::new("a\nb".as_bytes()).lines(); while let Some(x) = l.next_line().await.unwrap() { println!("{x}") }
+duplex stream :: use tokio::io::{AsyncReadExt, AsyncWriteExt}; let (mut a, mut b) = tokio::io::duplex(64); a.write_all(b"hi").await.unwrap(); drop(a); let mut s = String::new(); b.read_to_string(&mut s).await.unwrap(); println!("{s}");
+io copy :: let mut out = Vec::new(); tokio::io::copy(&mut "xy".as_bytes(), &mut out).await.unwrap(); println!("{out:?}");
+tcp echo :: use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::{TcpListener, TcpStream}}; let l = TcpListener::bind("127.0.0.1:0").await.unwrap(); let a = l.local_addr().unwrap(); tokio::spawn(async move { let (mut s, _) = l.accept().await.unwrap(); s.write_all(b"hello").await.unwrap(); }); let mut r = String::new(); TcpStream::connect(a).await.unwrap().read_to_string(&mut r).await.unwrap(); println!("{r}");
+udp :: let a = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap(); a.send_to(b"x", a.local_addr().unwrap()).await.unwrap(); let mut b = [0; 4]; let (n, _) = a.recv_from(&mut b).await.unwrap(); println!("{n}");
+split stream :: use tokio::io::AsyncWriteExt; let (a, _b) = tokio::io::duplex(8); let (_r, mut w) = tokio::io::split(a); w.write_all(b"z").await.unwrap(); println!("split ok");
+process command :: let o = tokio::process::Command::new("rustc").arg("--version").output().await; println!("{}", o.is_ok());
+ctrl c signal :: tokio::select! { _ = tokio::signal::ctrl_c() => println!("ctrl+c"), _ = tokio::time::sleep(std::time::Duration::from_millis(5)) => println!("koi signal nahi") }
+graceful shutdown :: let (stop, mut rx) = tokio::sync::watch::channel(false); let h = tokio::spawn(async move { rx.changed().await.unwrap(); println!("band ho raha hai"); }); stop.send(true).unwrap(); h.await.unwrap();
+worker pool :: let (tx, rx) = tokio::sync::mpsc::channel::<u8>(8); let rx = std::sync::Arc::new(tokio::sync::Mutex::new(rx)); let mut set = tokio::task::JoinSet::new(); for id in 0..2 { let rx = rx.clone(); set.spawn(async move { loop { let job = rx.lock().await.recv().await; let Some(j) = job else { break }; println!("worker {id} job {j}") } }); } for j in 0..4 { tx.send(j).await.unwrap() } drop(tx); while set.join_next().await.is_some() {}
+retry with backoff :: let mut wait = 1; for attempt in 1..=3 { let r: Result<(), ()> = if attempt == 3 { Ok(()) } else { Err(()) }; if r.is_ok() { println!("ok {attempt}"); break } tokio::time::sleep(std::time::Duration::from_millis(wait)).await; wait *= 2; }
+task local :: tokio::task_local! { static ID: u8; } ID.scope(5, async { println!("{}", ID.get()) }).await;
+pin future :: let s = tokio::time::sleep(std::time::Duration::from_millis(2)); tokio::pin!(s); (&mut s).await; println!("done");
+runtime handle :: let h = tokio::runtime::Handle::current(); println!("{}", h.spawn(async { 3 }).await.unwrap());
+block in place :: println!("{}", tokio::task::block_in_place(|| 9));

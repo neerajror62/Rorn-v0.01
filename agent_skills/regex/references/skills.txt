@@ -1,0 +1,15 @@
+digits only :: ^\d+$
+letters only :: ^[A-Za-z]+$
+email basic :: ^[^@\s]+@[^@\s]+\.[^@\s]+$
+indian mobile :: ^[6-9]\d{9}$
+pincode :: ^[1-9]\d{5}$
+date dd-mm-yyyy :: ^(0[1-9]|[12]\d|3[01])-(0[1-9]|1[0-2])-\d{4}$
+time 24h :: ^([01]\d|2[0-3]):[0-5]\d$
+hex color :: ^#[0-9a-fA-F]{6}$
+url http :: ^https?://\S+$
+ipv4 :: ^((25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(25[0-5]|2[0-4]\d|1?\d?\d)$
+whitespace collapse :: \s{2,}
+username :: ^[a-z][a-z0-9_]{2,15}$
+strong password :: ^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$
+file extension :: \.(kt|rs|xml|json)$
+duplicate word :: \b(\w+)\s+\1\b

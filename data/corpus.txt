@@ -1,0 +1,155 @@
+"""Local web server. Starts with only the router; every skill loads on first use."""
+import importlib, json, math, re, sys
+from collections import Counter
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).parent
+
+def grams(text):
+    t = f" {text.lower().strip()} "
+    return [t[i:i + 3] for i in range(len(t) - 2)] + t.split()
+
+class Router:
+    """Naive Bayes over data/intents.json."""
+    def __init__(self):
+        data = json.loads((ROOT / "data/intents.json").read_text(encoding="utf-8"))
+        self.counts = {k: Counter(g for line in v for g in grams(line)) for k, v in data.items()}
+        self.vocab = len(set().union(*self.counts.values()))
+
+    def classify(self, text):
+        scores = {}
+        for label, c in self.counts.items():
+            total = sum(c.values()) + self.vocab
+            scores[label] = sum(math.log((c[g] + 1) / total) for g in grams(text))
+        return max(scores, key=scores.get)
+
+router = Router()
+
+def reply(text):
+    text = text.strip()
+    if not text:
+        return "Kuch likhiye."
+    if text.lower().startswith("likho:"):
+        name = "writer"
+    elif text.lower() == "compile karo":
+        name = "compiler"
+    else:
+        name = router.classify(text)
+    if name == "other":
+        return "Ye mujhe abhi nahi aata. Try: animation banao, notes app banao, compile karo, likho: def"
+    return importlib.import_module(f"skills.{name}").run(text)
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, body, kind):
+        self.send_response(200)
+        self.send_header("Content-Type", kind + "; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.send((ROOT / "ui.html").read_bytes(), "text/html")
+
+    def do_POST(self):
+        # JSON only and same host, so other websites cannot drive the compiler.
+        if self.headers.get("Content-Type") != "application/json" or self.headers.get("Host", "").split(":")[0] not in ("127.0.0.1", "localhost"):
+            return self.send_error(403)
+        try:
+            data = json.loads(self.rfile.read(min(int(self.headers["Content-Length"]), 20000)))
+            out = reply(str(data["message"]))
+        except Exception as e:
+            out = f"Error: {e}"
+        loaded = [m.split(".")[1] for m in sys.modules if m.startswith("skills.")]
+        self.send(json.dumps({"reply": out, "loaded": loaded}).encode(), "application/json")
+
+if __name__ == "__main__":
+    print("http://127.0.0.1:8000")
+    ThreadingHTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
+KINDS = {"ghum": "rotate(360deg)", "rotate": "rotate(360deg)", "uchh": "translateY(-40px)", "bounce": "translateY(-40px)", "slide": "translateX(100px)", "zoom": "scale(1.5)"}
+
+def run(text):
+    move = next((v for k, v in KINDS.items() if k in text.lower()), "scale(1.2)")
+    return f"<style>\n@keyframes a {{ to {{ transform: {move}; }} }}\n.box {{ width:100px; height:100px; background:#3b82f6; animation:a 1s infinite alternate; }}\n</style>\n<div class=\"box\"></div>"
+def run(text):
+    return ("Android app plan (Kotlin + Jetpack Compose):\n1. Android Studio mein Empty Activity banayein\n"
+            "2. Main screen\n3. Core feature\n4. Data save\n5. Test aur APK build\nDocs: https://developer.android.com/compose")
+import subprocess
+from pathlib import Path
+
+def run(text):
+    work = Path(__file__).parent.parent / "workspace"
+    if not (work / "Cargo.toml").is_file():
+        return "workspace/ folder mein apna Rust project (Cargo.toml) rakhein."
+    out = subprocess.run(["cargo", "check", "--message-format=short"], cwd=work, capture_output=True, text=True, timeout=300)
+    errors = [l for l in out.stderr.splitlines() if ": error" in l]
+    return "\n".join(errors[:20]) or ("Compile pass." if out.returncode == 0 else out.stderr[-1500:])
+"""Loads torch and the weights only when first asked to write."""
+from functools import lru_cache
+from pathlib import Path
+
+WEIGHTS = Path(__file__).parent.parent / "weights.pt"
+
+@lru_cache(maxsize=1)
+def load():
+    import torch
+    from model import Tiny
+    ck = torch.load(WEIGHTS, map_location="cpu", weights_only=True)
+    model = Tiny(len(ck["chars"]))
+    model.load_state_dict(ck["state"])
+    return torch, model.eval(), ck["chars"]
+
+def run(text):
+    if not WEIGHTS.is_file():
+        return "Pehle train karein: python train.py data/corpus.txt"
+    torch, model, chars = load()
+    from model import BLOCK
+    ids = [chars.index(c) for c in text.split(":", 1)[1].strip() if c in chars] or [0]
+    with torch.no_grad():
+        for _ in range(200):
+            p = torch.softmax(model(torch.tensor([ids[-BLOCK:]]))[0, -1] / 0.7, -1)
+            ids.append(torch.multinomial(p, 1).item())
+    return "".join(chars[i] for i in ids)
+"""Tiny character-level transformer."""
+import torch
+from torch import nn
+
+BLOCK = 128
+
+class Tiny(nn.Module):
+    def __init__(self, vocab, dim=128):
+        super().__init__()
+        self.tok = nn.Embedding(vocab, dim)
+        self.pos = nn.Embedding(BLOCK, dim)
+        layer = nn.TransformerEncoderLayer(dim, 4, dim * 4, 0.1, batch_first=True, norm_first=True)
+        self.body = nn.TransformerEncoder(layer, 4, enable_nested_tensor=False)
+        self.head = nn.Linear(dim, vocab)
+
+    def forward(self, x):
+        n = x.size(1)
+        h = self.tok(x) + self.pos(torch.arange(n, device=x.device))
+        mask = nn.Transformer.generate_square_subsequent_mask(n, device=x.device)
+        return self.head(self.body(h, mask=mask, is_causal=True))
+"""python train.py data/corpus.txt [steps]"""
+import sys, torch
+from pathlib import Path
+from model import Tiny, BLOCK
+
+text = Path(sys.argv[1]).read_text(encoding="utf-8")
+steps = int(sys.argv[2]) if len(sys.argv) > 2 else 2000
+if len(text) <= BLOCK * 2:
+    sys.exit("Training text bahut chhota hai.")
+chars = sorted(set(text))
+data = torch.tensor([chars.index(c) for c in text])
+device = "cuda" if torch.cuda.is_available() else "cpu"
+model = Tiny(len(chars)).to(device)
+opt = torch.optim.AdamW(model.parameters(), lr=3e-4)
+for step in range(1, steps + 1):
+    i = torch.randint(len(data) - BLOCK - 1, (32,))
+    x = torch.stack([data[j:j + BLOCK] for j in i]).to(device)
+    y = torch.stack([data[j + 1:j + BLOCK + 1] for j in i]).to(device)
+    loss = torch.nn.functional.cross_entropy(model(x).flatten(0, 1), y.flatten())
+    opt.zero_grad(); loss.backward(); opt.step()
+    if step % 100 == 0 or step == steps:
+        print(f"step {step} loss {loss.item():.3f}", flush=True)
+torch.save({"chars": chars, "state": model.state_dict()}, "weights.pt")
+print("weights.pt save ho gayi")

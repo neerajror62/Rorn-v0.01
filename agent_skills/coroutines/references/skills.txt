@@ -1,0 +1,48 @@
+structured concurrency :: suspend fun loadDashboard() = coroutineScope { ⏎ val user = async { fetchUser() } ⏎ val feed = async { fetchFeed() } ⏎ Dashboard(user.await(), feed.await()) ⏎ }
+launch fire and forget :: fun startSync(scope: CoroutineScope) { ⏎ scope.launch { syncNow() } ⏎ }
+async parallel calls :: suspend fun parallelFetch() = coroutineScope { ⏎ val a = async(Dispatchers.IO) { apiA() } ⏎ val b = async(Dispatchers.IO) { apiB() } ⏎ Pair(a.await(), b.await()) ⏎ }
+withContext io :: suspend fun readFile(path: String): String = withContext(Dispatchers.IO) { ⏎ java.io.File(path).readText() ⏎ }
+withContext default cpu :: suspend fun parseHeavy(raw: String) = withContext(Dispatchers.Default) { ⏎ raw.lines().filter { it.isNotBlank() } ⏎ }
+supervisorScope isolation :: suspend fun loadAll() = supervisorScope { ⏎ val a = async { runCatching { fetchA() } } ⏎ val b = async { runCatching { fetchB() } } ⏎ a.await() to b.await() ⏎ }
+supervisorJob scope :: val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+withTimeoutOrNull :: suspend fun safeCall() = withTimeoutOrNull(3_000L) { fetchRemote() }
+cancellable loop :: suspend fun processBatch(items: List<Item>) { ⏎ for (item in items) { ⏎ currentCoroutineContext().ensureActive() ⏎ handle(item) ⏎ } ⏎ }
+rethrow cancellation :: suspend fun <T> safeRun(block: suspend () -> T): Result<T> = try { ⏎ Result.success(block()) ⏎ } catch (e: CancellationException) { ⏎ throw e ⏎ } catch (e: Exception) { ⏎ Result.failure(e) ⏎ }
+coroutineExceptionHandler :: val handler = CoroutineExceptionHandler { _, err -> println("Caught: ${err.message}") } ⏎ val scope = CoroutineScope(SupervisorJob() + handler)
+nonCancellable cleanup :: suspend fun writeSafe() { ⏎ try { doWork() } finally { withContext(NonCancellable) { flushLogs() } } ⏎ }
+suspendCancellableCoroutine :: suspend fun awaitOnce(api: CallbackApi): String = suspendCancellableCoroutine { cont -> ⏎ val token = api.request { res, err -> ⏎ if (err != null) cont.resumeWithException(err) else cont.resume(res) ⏎ } ⏎ cont.invokeOnCancellation { token.cancel() } ⏎ }
+mutex critical section :: val mutex = Mutex() ⏎ suspend fun updateCache(key: String, v: Int) = mutex.withLock { cache[key] = v }
+semaphore rate limit :: val sem = Semaphore(permits = 4) ⏎ suspend fun throttledFetch(id: String) = sem.withPermit { api.get(id) }
+channel producer consumer :: fun CoroutineScope.produceIds(): ReceiveChannel<Int> = produce { ⏎ for (i in 1..5) send(i) ⏎ }
+channel conflated :: val latest = Channel<Int>(Channel.CONFLATED) ⏎ latest.trySend(42)
+flow cold stream :: fun tickerFlow(periodMs: Long): Flow<Long> = flow { ⏎ var t = 0L ⏎ while (true) { emit(t++); delay(periodMs) } ⏎ }
+flowOn upstream dispatcher :: fun dbStream(): Flow<List<User>> = flow { emit(dao.getAll()) }.flowOn(Dispatchers.IO)
+flow catch fallback :: fun safeStream(): Flow<UiState> = repo.stream().map<Data, UiState> { UiState.Success(it) }.catch { emit(UiState.Error(it.message ?: "Error")) }
+flow retry exponential :: fun <T> Flow<T>.retryWithBackoff(maxRetries: Int = 3): Flow<T> = retryWhen { cause, attempt -> ⏎ if (attempt < maxRetries && cause is java.io.IOException) { delay(500L shl attempt.toInt()); true } else false ⏎ }
+flow debounce search :: fun searchResults(query: StateFlow<String>): Flow<List<Result>> = query ⏎ .debounce(300) ⏎ .map { it.trim() } ⏎ .distinctUntilChanged() ⏎ .flatMapLatest { q -> if (q.isEmpty()) flowOf(emptyList()) else repo.search(q) }
+flow combine state :: val formValid: Flow<Boolean> = combine(emailFlow, passFlow) { e, p -> "@" in e && p.length >= 8 }
+flow zip pair :: val paired = flowOf(1, 2).zip(flowOf("A", "B")) { n, s -> "$n$s" }
+flow conflate ui :: fun fastProducer(): Flow<Int> = flow { repeat(100) { emit(it); delay(5) } }.conflate()
+flow buffer :: fun buffered(): Flow<Int> = flow { repeat(10) { emit(it) } }.buffer(capacity = 64)
+stateFlow ui pattern :: class SearchVm : ViewModel() { ⏎ private val _query = MutableStateFlow("") ⏎ val query = _query.asStateFlow() ⏎ fun onQueryChange(q: String) { _query.value = q } ⏎ }
+stateFlow stateIn viewModel :: val uiState: StateFlow<UiState> = repo.observe().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
+sharedFlow one shot event :: private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 1) ⏎ val events = _events.asSharedFlow() ⏎ fun notify(e: UiEvent) { _events.tryEmit(e) }
+channel one time effect :: private val _effects = Channel<NavEffect>(Channel.BUFFERED) ⏎ val effects = _effects.receiveAsFlow()
+callbackFlow listener :: fun networkStatusFlow(cm: ConnectivityManager): Flow<Boolean> = callbackFlow { ⏎ val cb = object : ConnectivityManager.NetworkCallback() { ⏎ override fun onAvailable(n: Network) { trySend(true) } ⏎ override fun onLost(n: Network) { trySend(false) } ⏎ } ⏎ cm.registerDefaultNetworkCallback(cb) ⏎ awaitClose { cm.unregisterNetworkCallback(cb) } ⏎ }
+repeatOnLifecycle activity :: lifecycleScope.launch { ⏎ repeatOnLifecycle(Lifecycle.State.STARTED) { ⏎ viewModel.uiState.collect { render(it) } ⏎ } ⏎ }
+compose collectAsStateWithLifecycle :: @Composable ⏎ fun Screen(vm: MainVm) { ⏎ val state by vm.uiState.collectAsStateWithLifecycle() ⏎ Render(state) ⏎ }
+compose launchedEffect flow :: @Composable ⏎ fun EffectHost(vm: MainVm, snackbar: SnackbarHostState) { ⏎ LaunchedEffect(Unit) { ⏎ vm.effects.collect { eff -> if (eff is ShowMessage) snackbar.showSnackbar(eff.text) } ⏎ } ⏎ }
+parallel chunked batch :: suspend fun <T, R> List<T>.mapParallel(concurrency: Int = 4, fn: suspend (T) -> R): List<R> = coroutineScope { ⏎ val sem = Semaphore(concurrency) ⏎ map { item -> async { sem.withPermit { fn(item) } } }.awaitAll() ⏎ }
+cache singleflight :: class SingleFlight<K, V> { ⏎ private val inflight = mutableMapOf<K, Deferred<V>>() ⏎ private val mutex = Mutex() ⏎ suspend fun run(key: K, block: suspend () -> V): V = coroutineScope { ⏎ val def = mutex.withLock { inflight.getOrPut(key) { async { try { block() } finally { mutex.withLock { inflight.remove(key) } } } } } ⏎ def.await() ⏎ } ⏎ }
+periodic polling flow :: fun pollEvery(ms: Long, fetch: suspend () -> Status): Flow<Status> = flow { ⏎ while (true) { emit(fetch()); delay(ms) } ⏎ }.flowOn(Dispatchers.IO)
+offline first flow :: fun loadUser(id: String): Flow<Resource<User>> = flow { ⏎ emit(Resource.Loading) ⏎ val cached = dao.getUser(id) ⏎ if (cached != null) emit(Resource.Success(cached)) ⏎ val fresh = api.getUser(id) ⏎ dao.insert(fresh) ⏎ emit(Resource.Success(fresh)) ⏎ }.catch { emit(Resource.Error(it.message ?: "Failed")) }
+coroutine runTest :: @Test ⏎ fun stateUpdatesOnLoad() = runTest { ⏎ val vm = MainVm(FakeRepo(), StandardTestDispatcher(testScheduler)) ⏎ advanceUntilIdle() ⏎ assertEquals(UiState.Ready, vm.state.value) ⏎ }
+flow test turbine :: @Test ⏎ fun emitsLoadingThenData() = runTest { ⏎ repo.stream().test { ⏎ assertEquals(UiState.Loading, awaitItem()) ⏎ assertTrue(awaitItem() is UiState.Ready) ⏎ cancelAndIgnoreRemainingEvents() ⏎ } ⏎ }
+testDispatcher inject :: class DispatcherProvider(val io: CoroutineDispatcher = Dispatchers.IO, val default: CoroutineDispatcher = Dispatchers.Default, val main: CoroutineDispatcher = Dispatchers.Main)
+coroutine ticker channel :: fun CoroutineScope.countdown(from: Int) = flow { ⏎ for (i in from downTo 0) { emit(i); delay(1_000) } ⏎ }
+flow shareIn multicast :: val sharedFeed = repo.rawStream().shareIn(appScope, SharingStarted.Lazily, replay = 1)
+async lazy start :: val deferred = scope.async(start = CoroutineStart.LAZY) { computeExpensive() } ⏎ val out = deferred.await()
+select first completed :: suspend fun fastest(a: Deferred<String>, b: Deferred<String>): String = select { ⏎ a.onAwait { it } ⏎ b.onAwait { it } ⏎ }
+flow onStart onCompletion :: fun tracked(f: Flow<Int>) = f.onStart { println("start") }.onCompletion { err -> println("done $err") }
+flow scan running state :: fun runningTotal(deltas: Flow<Int>): Flow<Int> = deltas.scan(0) { acc, v -> acc + v }
+workManager coroutineWorker :: class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) { ⏎ override suspend fun doWork(): Result = withContext(Dispatchers.IO) { ⏎ runCatching { uploadPending() }.fold({ Result.success() }, { Result.retry() }) ⏎ } ⏎ }

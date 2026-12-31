@@ -1,0 +1,5 @@
+{
+  "name": "My Model",
+  "description": "Multilingual Hinglish, Hindi, and English developer assistant with local skill routing, knowledge lookup, Rust program planner, and code analyzer.",
+  "requestFramePermissions": []
+}

@@ -1,0 +1,15 @@
+add two ints :: extern "C" JNIEXPORT jint JNICALL Java_com_example_app_Native_add(JNIEnv*, jclass, jint a, jint b) { return a + b; }
+return string :: extern "C" JNIEXPORT jstring JNICALL Java_com_example_app_Native_hello(JNIEnv* env, jclass) { return env->NewStringUTF("Hello from C++"); }
+read string :: extern "C" JNIEXPORT jint JNICALL Java_com_example_app_Native_length(JNIEnv* env, jclass, jstring s) { const char* c = env->GetStringUTFChars(s, nullptr); if (!c) return -1; jint n = 0; while (c[n]) ++n; env->ReleaseStringUTFChars(s, c); return n; }
+int array sum :: extern "C" JNIEXPORT jint JNICALL Java_com_example_app_Native_sum(JNIEnv* env, jclass, jintArray arr) { jsize n = env->GetArrayLength(arr); jint* p = env->GetIntArrayElements(arr, nullptr); if (!p) return 0; jint total = 0; for (jsize i = 0; i < n; ++i) total += p[i]; env->ReleaseIntArrayElements(arr, p, JNI_ABORT); return total; }
+return int array :: extern "C" JNIEXPORT jintArray JNICALL Java_com_example_app_Native_three(JNIEnv* env, jclass) { const jint data[] = {1, 2, 3}; jintArray out = env->NewIntArray(3); if (out) env->SetIntArrayRegion(out, 0, 3, data); return out; }
+throw exception :: extern "C" JNIEXPORT void JNICALL Java_com_example_app_Native_fail(JNIEnv* env, jclass) { jclass type = env->FindClass("java/lang/IllegalStateException"); if (type) env->ThrowNew(type, "native error"); }
+call method :: extern "C" JNIEXPORT void JNICALL Java_com_example_app_Native_notify(JNIEnv* env, jclass, jobject listener) { jclass c = env->GetObjectClass(listener); jmethodID m = env->GetMethodID(c, "onDone", "()V"); if (m) env->CallVoidMethod(listener, m); }
+read object field :: extern "C" JNIEXPORT jint JNICALL Java_com_example_app_Native_age(JNIEnv* env, jclass, jobject user) { jfieldID f = env->GetFieldID(env->GetObjectClass(user), "age", "I"); return f ? env->GetIntField(user, f) : -1; }
+global reference :: extern "C" JNIEXPORT void JNICALL Java_com_example_app_Native_keep(JNIEnv* env, jclass, jobject o) { jobject g = env->NewGlobalRef(o); if (g) env->DeleteGlobalRef(g); }
+direct byte buffer :: extern "C" JNIEXPORT jlong JNICALL Java_com_example_app_Native_size(JNIEnv* env, jclass, jobject buffer) { return env->GetDirectBufferAddress(buffer) ? env->GetDirectBufferCapacity(buffer) : -1; }
+on load :: extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) { return JNI_VERSION_1_6; }
+setup cmake :: cmake_minimum_required(VERSION 3.22.1) ⏎ project(native) ⏎ add_library(native SHARED native.cpp) ⏎ find_library(log-lib log) ⏎ target_link_libraries(native ${log-lib})
+setup gradle :: android { ⏎     externalNativeBuild { ⏎         cmake { path = file("src/main/cpp/CMakeLists.txt") } ⏎     } ⏎ }
+setup kotlin side :: package com.example.app ⏎  ⏎ object Native { ⏎     init { System.loadLibrary("native") } ⏎     external fun add(a: Int, b: Int): Int ⏎ }
+setup logcat log :: #include <android/log.h> ⏎ #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "native", __VA_ARGS__)

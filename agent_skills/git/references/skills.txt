@@ -1,0 +1,21 @@
+init :: git init
+status :: git status
+stage all :: git add -A
+commit :: git commit -m "message"
+log short :: git log --oneline -10
+diff unstaged :: git diff
+diff staged :: git diff --staged
+new branch :: git switch -c feature
+switch branch :: git switch main
+list branches :: git branch
+merge :: git merge feature
+stash :: git stash push -m wip
+stash pop :: git stash pop
+unstage file :: git restore --staged notes.txt
+discard changes :: git restore notes.txt
+amend message :: git commit --amend -m "new message"
+tag :: git tag v1.0
+revert commit :: git revert --no-edit HEAD
+show commit :: git show --stat HEAD
+blame :: git blame notes.txt
+delete branch :: git branch -d feature
