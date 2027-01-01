@@ -28,5 +28,11 @@ socho: 5 2 8 => 8 5 ; 1 9 4 => 9 4   (examples se steps khud dhoondhta hai)
 ## Agent skills
 agent_skills/<naam>/ mein SKILL.md, references/, aur jahan zaroorat ho scripts/ aur assets/. Purane data/languages aur data/knowledge ab yahin hain.
 
+## Workspace IDE
+Android, Rust, aur doosre generated projects `workspace/apps/` mein ek shared IDE workspace mein aate hain. IDE se naye files aur folders bana kar sab projects ko wahi edit kiya ja sakta hai.
+
+`data/tokenizer/vocab.json` aur `data/tokenizer/merges.txt` ke BPE token features local LLMs ke shared text-feature pipeline mein shamil hain. Ye model-weight training nahi hai; `tokenizer.json` ke bina byte-level pre-tokenization standard GPT-2 pattern ka approximation hai.
+`data/tokenizer/tokenizer.json` milne par loader automatically uske BPE vocabulary aur merges ko priority se use karta hai. Isse exact `tokenizer.json` pipeline ke approximate GPT-2 fallback ki jagah supported asset ke roop mein integrate kiya ja sakta hai.
+
 ## Testing
 run_tests.bat chalayein (test_report.txt banti hai). Galat jawab par app mein 'Galat jawab' dabayein; data/feedback.txt bhejein.

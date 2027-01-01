@@ -6,6 +6,7 @@ import { getSkillCatalog, reply, resetTopicMemory, settings } from "./src/contro
 import { trainLlmsOnWorkspaceProject } from "./src/llm/project_trainer.js";
 import { localThinkingLLM } from "./src/llm/reasoner.js";
 import { ROOT } from "./src/paths.js";
+import { createWorkspaceEntry } from "./src/skills/workspace_files.js";
 import type { RouteOverride } from "./src/router.js";
 import {
   deleteGeneratedProject,
@@ -116,6 +117,30 @@ async function startServer() {
       return;
     }
     res.json({ saved: true, slug, path: filePath, ...saved });
+  });
+
+  app.post("/api/generated/entry", (req, res) => {
+    const slug = typeof req.body?.slug === "string" ? req.body.slug : "";
+    const entryPath = typeof req.body?.path === "string" ? req.body.path : "";
+    const kind = req.body?.kind;
+    if (!slug || !entryPath || (kind !== "file" && kind !== "folder")) {
+      res.status(400).json({ error: "slug, path, and a file or folder kind are required" });
+      return;
+    }
+
+    const result = createWorkspaceEntry(slug, entryPath, kind);
+    if (!result.ok) {
+      const status = result.reason === "already-exists" ? 409 : result.reason === "project-not-found" ? 404 : 400;
+      const error =
+        result.reason === "already-exists"
+          ? "A file or folder already exists at that path"
+          : result.reason === "project-not-found"
+          ? "Workspace project not found"
+          : "Invalid workspace path";
+      res.status(status).json({ error });
+      return;
+    }
+    res.status(201).json(result);
   });
 
   app.post("/api/repo/analyze", async (req, res) => {

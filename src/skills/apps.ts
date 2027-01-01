@@ -7,8 +7,9 @@ import {
   type SubLlmId,
   type SubLlmStepTrace,
 } from "../llm/sub_llms.js";
-import { ROOT } from "../paths.js";
 import { generateMultiCrateWorkspace } from "./rust_workspace.js";
+import { materializeWorkspaceFiles, WORKSPACE_APPS_DIR } from "./workspace_files.js";
+import { ROOT } from "../paths.js";
 import * as understand from "./understand.js";
 
 export type AppLanguage = "kotlin" | "java" | "xml" | "cpp" | "rust" | "hybrid";
@@ -85,6 +86,7 @@ export interface WorkspaceProjectMeta {
 
 export interface GeneratedProjectSummary {
   slug: string;
+  folders?: string[];
   files: Array<{
     path: string;
     size: number;
@@ -93,7 +95,7 @@ export interface GeneratedProjectSummary {
   meta?: WorkspaceProjectMeta;
 }
 
-export const WORKSPACE_APPS_DIR = path.join(ROOT, "workspace", "apps");
+export { WORKSPACE_APPS_DIR } from "./workspace_files.js";
 
 let lastSpec: AppSpec | null = null;
 
@@ -2600,12 +2602,7 @@ export function generateProject(text: string, extracted?: ExtractedAppSpec): Gen
     subLlmTrace = buildSingleStackSubLlmTrace(spec, files);
   }
 
-  const baseDir = path.join(WORKSPACE_APPS_DIR, spec.slug);
-  for (const file of files) {
-    const targetPath = path.join(baseDir, file.relativePath);
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    fs.writeFileSync(targetPath, file.content + "\n", "utf-8");
-  }
+  const baseDir = materializeWorkspaceFiles(spec.slug, files);
 
   return {
     slug: spec.slug,
@@ -2631,6 +2628,7 @@ export function listGeneratedProjects(): GeneratedProjectSummary[] {
   for (const entry of fs.readdirSync(WORKSPACE_APPS_DIR, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const root = path.join(WORKSPACE_APPS_DIR, entry.name);
+    const folders: string[] = [];
     const collected: Array<{ path: string; size: number }> = [];
     let latestMtime = 0;
 
@@ -2638,8 +2636,9 @@ export function listGeneratedProjects(): GeneratedProjectSummary[] {
       for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
         const full = path.join(dir, item.name);
         if (item.isDirectory()) {
+          folders.push(path.relative(root, full).replaceAll("\\", "/"));
           walk(full);
-        } else {
+        } else if (item.isFile()) {
           const st = fs.statSync(full);
           if (st.mtimeMs > latestMtime) latestMtime = st.mtimeMs;
           collected.push({
@@ -2662,6 +2661,7 @@ export function listGeneratedProjects(): GeneratedProjectSummary[] {
     }
     projects.push({
       slug: entry.name,
+      folders: folders.sort((a, b) => a.localeCompare(b)),
       files: collected,
       updatedAt: latestMtime ? new Date(latestMtime).toISOString() : new Date().toISOString(),
       ...(meta ? { meta } : {}),

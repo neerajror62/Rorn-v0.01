@@ -130,6 +130,7 @@ export interface WorkspaceProjectMeta {
 
 export interface GeneratedProjectSummary {
   slug: string;
+  folders?: string[];
   files: Array<{
     path: string;
     size: number;

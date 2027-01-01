@@ -1,3 +1,5 @@
+import { tokenizeBpeFeatures } from "./bpe_tokenizer.js";
+
 export interface Vocabulary {
   tokenToId: Map<string, number>;
   idf: Float64Array;
@@ -53,7 +55,7 @@ export function tokenizeWords(text: string): string[] {
 
 export function tokenizeNgrams(text: string): string[] {
   const words = tokenizeWords(text);
-  const out: string[] = [...words];
+  const out: string[] = [...words, ...tokenizeBpeFeatures(text)];
   const seenStems = new Set<string>();
 
   for (const w of words) {

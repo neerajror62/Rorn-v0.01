@@ -1,4 +1,14 @@
-import { ArrowUp, ChevronDown, ChevronRight, FolderOpen, RotateCcw } from "lucide-react";
+import {
+  ArrowUp,
+  Bot,
+  ChevronDown,
+  ChevronRight,
+  FolderOpen,
+  LoaderCircle,
+  RotateCcw,
+  Sparkles,
+  UserRound,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ChatMessage, InputLangPreset, RouteOverride } from "../types";
 import { MessageContent } from "./MessageContent";
@@ -135,6 +145,7 @@ export function ChatInterface({
     const trimmed = input.trim();
     if (!trimmed || isSending) return;
     setInput("");
+    if (textareaRef.current) textareaRef.current.style.height = "";
     onSend(trimmed);
   };
 
@@ -161,11 +172,11 @@ export function ChatInterface({
   };
 
   return (
-    <div className="flex min-h-[calc(100vh-3.5rem)] flex-col">
+    <div className="flex h-[calc(100dvh-3.5rem)] min-h-[32rem] min-w-0 flex-col">
       {/* Workspace Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-[#0F1520] sm:px-6">
+      <div className="z-10 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-3 py-2.5 dark:border-slate-800 dark:bg-[#0F1520] sm:px-6">
         <div
-          className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-900"
+          className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1 dark:bg-slate-900"
           role="group"
           aria-label="Local skill route selector"
         >
@@ -185,7 +196,7 @@ export function ChatInterface({
           ))}
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex max-w-full flex-wrap items-center justify-end gap-2 sm:gap-3">
           <div
             className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-900"
             role="group"
@@ -255,17 +266,22 @@ export function ChatInterface({
       </div>
 
       {/* Full-Page Scrollable Conversation Stream */}
-      <div className="flex-1 px-4 py-6 sm:px-8">
-        <div className="mx-auto max-w-5xl">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-5 sm:px-8 sm:py-6">
+        <div className="mx-auto min-h-full max-w-5xl">
           {messages.length === 0 ? (
-            <div className="py-8">
+            <div className="flex min-h-full flex-col justify-center py-8">
               <div className="max-w-2xl">
-                <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 text-balance sm:text-3xl">
-                  Local Developer Assistant
+                <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300">
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Local developer workspace</span>
+                </div>
+                <h1 className="text-3xl font-semibold tracking-tight text-slate-900 text-balance dark:text-slate-100 sm:text-4xl">
+                  What are we building today?
                 </h1>
                 <p className="mt-2.5 text-[15px] leading-relaxed text-slate-600 dark:text-slate-400">
                   Write queries in Hinglish, Hindi, or English. The local skill router automatically
-                  directs your request to the code analyzer, knowledge lookup, Android app builder, or Rust program planner.
+                  directs your request to the code analyzer, knowledge lookup, Android app builder,
+                  or Rust program planner.
                 </p>
               </div>
 
@@ -291,7 +307,7 @@ export function ChatInterface({
               </div>
             </div>
           ) : (
-            <div className="divide-y divide-slate-200 dark:divide-slate-800/80">
+            <div className="divide-y divide-slate-200 dark:divide-slate-800/80" aria-live="polite">
               {messages.map((msg, index) => {
                 const isUser = msg.role === "user";
                 const traceOpen = Boolean(openTraces[msg.id]);
@@ -302,8 +318,18 @@ export function ChatInterface({
                     : "";
 
                 return (
-                  <article key={msg.id} className="py-5 first:pt-1">
+                  <article key={msg.id} className="group py-5 first:pt-1">
                     <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      <span
+                        className={`inline-flex h-7 w-7 items-center justify-center rounded-lg ${
+                          isUser
+                            ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                            : "bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300"
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {isUser ? <UserRound className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
+                      </span>
                       <span
                         className={`font-semibold ${
                           isUser
@@ -330,7 +356,7 @@ export function ChatInterface({
                     <div
                       className={
                         isUser
-                          ? "rounded-xl border border-slate-200 bg-white px-4 py-3 text-slate-900 dark:border-slate-800 dark:bg-[#131A26] dark:text-slate-100"
+                          ? "rounded-xl border border-slate-200 bg-white px-4 py-3 text-slate-900 shadow-sm dark:border-slate-800 dark:bg-[#131A26] dark:text-slate-100"
                           : msg.error
                           ? "rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-red-900 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200"
                           : "text-slate-800 dark:text-slate-200"
@@ -488,8 +514,13 @@ export function ChatInterface({
               })}
 
               {isSending && (
-                <div className="py-5 text-sm text-slate-500 dark:text-slate-400">
-                  Routing query and running local skill...
+                <div
+                  className="flex items-center gap-2 py-5 text-sm text-slate-500 dark:text-slate-400"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <LoaderCircle className="h-4 w-4 animate-spin text-blue-500" />
+                  <span>Working on your request...</span>
                 </div>
               )}
             </div>
@@ -499,7 +530,7 @@ export function ChatInterface({
       </div>
 
       {/* Composer */}
-      <div className="md:sticky md:bottom-0 z-20 border-t border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-[#0F1520] sm:px-8">
+      <div className="z-20 shrink-0 border-t border-slate-200 bg-white/95 px-3 py-3 shadow-[0_-8px_24px_rgba(15,23,42,0.04)] backdrop-blur dark:border-slate-800 dark:bg-[#0F1520]/95 sm:px-8">
         <form
           className="mx-auto max-w-5xl"
           onSubmit={(e) => {
@@ -507,12 +538,16 @@ export function ChatInterface({
             submitCurrent();
           }}
         >
-          <div className="flex items-end gap-3 rounded-xl border border-slate-300 bg-slate-50 p-2.5 transition-colors focus-within:border-blue-500 dark:border-slate-700 dark:bg-[#131A26] dark:focus-within:border-blue-500">
+          <div className="flex items-end gap-3 rounded-2xl border border-slate-300 bg-slate-50 p-2.5 shadow-sm transition-colors focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-500/10 dark:border-slate-700 dark:bg-[#131A26] dark:focus-within:border-blue-500">
             <textarea
               ref={textareaRef}
               rows={2}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value);
+                e.currentTarget.style.height = "auto";
+                e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 192)}px`;
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
@@ -521,19 +556,19 @@ export function ChatInterface({
               }}
               placeholder={placeholderByLang[langPreset]}
               aria-label="Developer assistant message input"
-              className="max-h-48 min-h-[48px] flex-1 resize-y bg-transparent px-2 py-1.5 text-[15px] leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
+              className="max-h-48 min-h-[48px] flex-1 resize-none bg-transparent px-2 py-1.5 text-[15px] leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
             />
             <button
               type="submit"
               disabled={!input.trim() || isSending}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-blue-500 whitespace-nowrap shrink-0"
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-blue-500 whitespace-nowrap"
             >
               <span>Send</span>
               <ArrowUp className="h-4 w-4" />
             </button>
           </div>
-          <div className="mt-1.5 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>Enter to send · Shift+Enter for new line</span>
+          <div className="mt-2 flex items-center justify-between gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+            <span>Enter to send <span aria-hidden="true">·</span> Shift+Enter for a new line</span>
             <span>
               Mode: {ROUTE_OPTIONS.find((o) => o.id === routeOverride)?.label ?? "Auto Route"}
             </span>

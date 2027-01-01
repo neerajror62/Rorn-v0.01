@@ -1,12 +1,16 @@
 import {
   ArrowUp,
+  Bot,
   ChevronDown,
   ChevronRight,
   Cpu,
   FolderOpen,
+  LoaderCircle,
   MessageSquare,
   RotateCcw,
+  Sparkles,
   Trash2,
+  UserRound,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -91,18 +95,20 @@ export function IdeChatPanel({
   return (
     <aside
       aria-label="Workspace synced chat panel"
-      className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#131A26]"
+      className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-[#131A26]"
     >
       {/* Chat Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-3 py-2.5 dark:border-slate-800 dark:bg-[#0F1520]">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-3 py-3 dark:border-slate-800 dark:bg-[#0F1520]">
         <div className="flex min-w-0 items-center gap-2">
-          <MessageSquare className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300">
+            <MessageSquare className="h-4 w-4" />
+          </span>
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-              Workspace Chat
+            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+              AI Assistant
             </div>
             {activeProjectSlug && (
-              <div className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+              <div className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
                 {activeProjectSlug}
               </div>
             )}
@@ -115,7 +121,7 @@ export function IdeChatPanel({
               type="button"
               disabled={isTrainingProject}
               onClick={onTrainProject}
-              title={`Analyze ${activeProjectSlug} and train matching Sub-LLMs`}
+              title={`Train local capability classifiers using ${activeProjectSlug}; this does not fine-tune a generative model`}
               className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-[#131A26] dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
             >
               <Cpu className="h-3 w-3 text-blue-600 dark:text-blue-400" />
@@ -148,18 +154,26 @@ export function IdeChatPanel({
       {/* Scrollable Synced Conversation Stream */}
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
         {messages.length === 0 ? (
-          <div className="space-y-3 py-2">
-            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-              Chat synced with Assistant. Jab aap project add ya synthesize karte hain, matching code
-              languages automatically unke Sub-LLMs ko train karte hain.
-            </p>
+          <div className="flex h-full flex-col justify-center gap-4 py-6">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-300">
+              <Sparkles className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Build with your workspace
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                Ask about the active project, review code, or start a new implementation.
+                Your conversation stays synced with Assistant.
+              </p>
+            </div>
             <div className="space-y-2">
               {quickPrompts.map((item) => (
                 <button
                   key={item.query}
                   type="button"
                   onClick={() => onSend(item.query)}
-                  className="flex w-full flex-col items-start rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-left transition-colors hover:border-blue-500/60 hover:bg-slate-100 dark:border-slate-800 dark:bg-[#0D121B] dark:hover:border-blue-500/60 dark:hover:bg-[#172030]"
+                  className="flex w-full flex-col items-start rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-left transition-colors hover:border-blue-500/60 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-blue-500 dark:border-slate-800 dark:bg-[#0D121B] dark:hover:border-blue-500/60 dark:hover:bg-[#172030]"
                 >
                   <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
                     {item.title}
@@ -183,8 +197,22 @@ export function IdeChatPanel({
                   : "";
 
               return (
-                <article key={msg.id} className="py-3 first:pt-0">
-                  <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                <article key={msg.id} className="py-4 first:pt-1">
+                  <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span
+                      className={`inline-flex h-6 w-6 items-center justify-center rounded-md ${
+                        isUser
+                          ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                          : "bg-blue-100 text-blue-700 dark:bg-blue-950/70 dark:text-blue-300"
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {isUser ? (
+                        <UserRound className="h-3.5 w-3.5" />
+                      ) : (
+                        <Bot className="h-3.5 w-3.5" />
+                      )}
+                    </span>
                     <span
                       className={`font-semibold ${
                         isUser
@@ -207,7 +235,7 @@ export function IdeChatPanel({
                   <div
                     className={
                       isUser
-                        ? "rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-800 dark:bg-[#0D121B] dark:text-slate-100"
+                        ? "rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-900 dark:border-slate-800 dark:bg-[#0D121B] dark:text-slate-100"
                         : msg.error
                         ? "rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-900 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200"
                         : "text-xs leading-relaxed text-slate-800 dark:text-slate-200"
@@ -309,8 +337,13 @@ export function IdeChatPanel({
             })}
 
             {isSending && (
-              <div className="py-3 text-xs text-slate-500 dark:text-slate-400">
-                Routing & running local Sub-LLMs...
+              <div
+                className="flex items-center gap-2 py-3 text-xs text-slate-500 dark:text-slate-400"
+                role="status"
+                aria-live="polite"
+              >
+                <LoaderCircle className="h-3.5 w-3.5 animate-spin text-blue-500" />
+                <span>Working on your request...</span>
               </div>
             )}
           </div>
@@ -324,9 +357,9 @@ export function IdeChatPanel({
           e.preventDefault();
           submitCurrent();
         }}
-        className="border-t border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-[#0F1520]"
+        className="border-t border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-[#0F1520]"
       >
-        <div className="flex items-end gap-2 rounded-lg border border-slate-300 bg-white p-2 focus-within:border-blue-500 dark:border-slate-700 dark:bg-[#131A26] dark:focus-within:border-blue-500">
+        <div className="flex items-end gap-2 rounded-xl border border-slate-300 bg-white p-2 shadow-sm transition-colors focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-500/10 dark:border-slate-700 dark:bg-[#131A26] dark:focus-within:border-blue-500">
           <textarea
             rows={2}
             value={input}
@@ -339,18 +372,18 @@ export function IdeChatPanel({
             }}
             placeholder="Code poochein, project banayein, ya LLM train karein..."
             aria-label="Workspace chat message input"
-            className="max-h-28 min-h-[40px] flex-1 resize-none bg-transparent text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
+            className="max-h-28 min-h-[40px] flex-1 resize-none bg-transparent text-[13px] leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
           />
           <button
             type="submit"
             disabled={!input.trim() || isSending}
             aria-label="Send workspace chat message"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-blue-600 text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white shadow-sm transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-45"
           >
             <ArrowUp className="h-4 w-4" />
           </button>
         </div>
-        <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+        <div className="mt-2 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
           <span>Synced with Assistant</span>
           <span>Enter = Send</span>
         </div>

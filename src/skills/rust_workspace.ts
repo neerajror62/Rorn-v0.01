@@ -1,9 +1,7 @@
-import fs from "node:fs";
-import path from "node:path";
 import type { SubLlmId, SubLlmStepTrace } from "../llm/sub_llms.js";
 import { subLlmNeuralHub } from "../llm/sub_neural.js";
-import { ROOT } from "../paths.js";
 import type { RepoAnalysis } from "./repo_analyzer.js";
+import { materializeWorkspaceFiles } from "./workspace_files.js";
 
 export interface RustWorkspaceFile {
   relativePath: string;
@@ -814,12 +812,7 @@ cargo run -p ${cratePrefix}_desktop
   files.push({ relativePath: ".workspace-meta.json", lang: "json", content: metaJson });
 
   // Write to disk under workspace/apps/<slug>/
-  const baseDir = path.join(ROOT, "workspace", "apps", slug);
-  for (const f of files) {
-    const target = path.join(baseDir, f.relativePath);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, f.content.endsWith("\n") ? f.content : `${f.content}\n`, "utf-8");
-  }
+  const baseDir = materializeWorkspaceFiles(slug, files);
 
   // Neural Sub-LLM Trace
   const rustNeural = subLlmNeuralHub.predict("rust-llm", `${title} ${domain} cargo workspace tokio mcp`);

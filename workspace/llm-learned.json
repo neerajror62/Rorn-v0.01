@@ -19,6 +19,11 @@
       "title": "Project my-local-rust-app",
       "body": "Analyzed workspace project \"my-local-rust-app\" (4 files). Stack breakdown: Docs/Config (1 files, 12 lines -> main-llm), Rust (2 files, 9 lines -> rust-llm), Kotlin (1 files, 6 lines -> kotlin-llm). .workspace-meta.json: { \"title\": \"my-local-rust-app\", \"kind\": \"local-import\", \"sourceRepo\": null, \"stacks\": [ \"Kotlin\", \"Rust\" ], \"capabilities\": [ \"Local Folder Import\" ] }",
       "source": "project:my-local-rust-app"
+    },
+    {
+      "title": "Project all-local-workspaces",
+      "body": "Analyzed workspace project \"all-local-workspaces\" (35 files). Stack breakdown: Kotlin (18 files, 615 lines -> kotlin-llm), Rust (11 files, 309 lines -> rust-llm), XML (4 files, 72 lines -> xml-llm), Docs/Config (2 files, 55 lines -> main-llm). cutlass-workspace/.workspace-meta.json: { \"title\": \"Cutlass Studio\", \"kind\": \"rust-desktop-workspace\", \"sourceRepo\": \"1mrnewton/cutlass\", \"crates\": [ \"crates/cutlass_core\", \"crates/cutlass_engine\", \"apps/desktop\", \"crates/cutlass_mcp\", \"crates/android_jni\" ], \"stacks\": [ \"Multi-Crate Rust Cargo Work | cutlass-workspace/README.md: # Cutlass Studio Generated Multi-Crate Rust & Desktop Workspace modeled after `1mrnewton/cutlass`. ## Architecture - `Cargo.toml`: Workspace manifest managing 5 member crates - `crates/cutlass_core`: Pure domain models, deterministic edits & unit tests - `crat",
+      "source": "project:all-local-workspaces"
     }
   ],
   "reinforcements": [
@@ -36,6 +41,10 @@
     },
     {
       "text": "my-local-rust-app rust cargo workspace desktop docs/config rust kotlin",
+      "label": "apps"
+    },
+    {
+      "text": "all-local-workspaces rust cargo workspace desktop kotlin rust xml docs/config",
       "label": "apps"
     }
   ]

@@ -11,7 +11,7 @@ export interface FileTreeNode {
   children?: FileTreeNode[];
 }
 
-export function buildFileTree(files: FileEntry[]): FileTreeNode[] {
+export function buildFileTree(files: FileEntry[], folders: string[] = []): FileTreeNode[] {
   interface MutableFolder {
     name: string;
     path: string;
@@ -26,14 +26,9 @@ export function buildFileTree(files: FileEntry[]): FileTreeNode[] {
     files: [],
   };
 
-  for (const file of files) {
-    const cleanPath = file.path.replaceAll("\\", "/").replace(/^\/+/, "");
-    const parts = cleanPath.split("/").filter(Boolean);
-    if (parts.length === 0) continue;
-
+  const getFolder = (parts: string[]): MutableFolder => {
     let current = root;
-    for (let i = 0; i < parts.length - 1; i++) {
-      const seg = parts[i];
+    for (const seg of parts) {
       const nextPath = current.path ? `${current.path}/${seg}` : seg;
       let sub = current.folders.get(seg);
       if (!sub) {
@@ -42,8 +37,22 @@ export function buildFileTree(files: FileEntry[]): FileTreeNode[] {
       }
       current = sub;
     }
+    return current;
+  };
 
-    current.files.push({
+  for (const folderPath of folders) {
+    const cleanPath = folderPath.replaceAll("\\", "/").replace(/^\/+/, "");
+    const parts = cleanPath.split("/").filter(Boolean);
+    if (parts.length > 0) getFolder(parts);
+  }
+
+  for (const file of files) {
+    const cleanPath = file.path.replaceAll("\\", "/").replace(/^\/+/, "");
+    const parts = cleanPath.split("/").filter(Boolean);
+    if (parts.length === 0) continue;
+
+    const parent = getFolder(parts.slice(0, -1));
+    parent.files.push({
       name: parts[parts.length - 1],
       path: cleanPath,
       kind: "file",

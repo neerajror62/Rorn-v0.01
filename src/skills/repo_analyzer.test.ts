@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildFileTree, collectInitialExpandedFolders, detectEditorLanguage } from "../client/utils/fileTree.js";
 import { localRouter } from "../router.js";
-import { deleteGeneratedProject, readGeneratedFile, writeGeneratedFile } from "./apps.js";
+import { deleteGeneratedProject, listGeneratedProjects, readGeneratedFile, writeGeneratedFile } from "./apps.js";
 import { buildRepoAnalysisFromRaw, parseCargoTomlWorkspace, parseRepoIdentifier } from "./repo_analyzer.js";
 import { generateMultiCrateWorkspace } from "./rust_workspace.js";
+import { createWorkspaceEntry } from "./workspace_files.js";
 
 test("parseRepoIdentifier extracts valid owner/repo strings and ignores non-repo slash tokens", () => {
   assert.equal(parseRepoIdentifier("1mrnewton/cutlass"), "1mrnewton/cutlass");
@@ -104,6 +105,31 @@ test("generateMultiCrateWorkspace synthesizes Cargo workspace files and safe fil
     assert.equal(readBack?.content, "# Updated Cutlass Studio\n");
     assert.equal(writeGeneratedFile(slug, "../../outside.txt", "blocked"), null);
     assert.equal(writeGeneratedFile("../bad", "README.md", "blocked"), null);
+
+    assert.deepEqual(createWorkspaceEntry(slug, "assets/generated", "folder"), {
+      ok: true,
+      path: "assets/generated",
+      kind: "folder",
+    });
+    assert.deepEqual(createWorkspaceEntry(slug, "assets/generated/icon.svg", "file"), {
+      ok: true,
+      path: "assets/generated/icon.svg",
+      kind: "file",
+    });
+    assert.equal(readGeneratedFile(slug, "assets/generated/icon.svg")?.content, "");
+    assert.deepEqual(createWorkspaceEntry(slug, "assets/generated/icon.svg", "file"), {
+      ok: false,
+      reason: "already-exists",
+    });
+    assert.deepEqual(createWorkspaceEntry(slug, "../outside", "folder"), {
+      ok: false,
+      reason: "invalid-path",
+    });
+    assert.ok(
+      listGeneratedProjects()
+        .find((project) => project.slug === slug)
+        ?.folders?.includes("assets/generated")
+    );
   } finally {
     deleteGeneratedProject(slug);
   }

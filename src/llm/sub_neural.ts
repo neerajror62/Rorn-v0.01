@@ -397,7 +397,10 @@ export class SubLlmNeuralEngine {
   }
 
   private extractBuckets(text: string): number[] {
-    const toks = tokenizeNgrams(text).slice(0, 48);
+    const features = tokenizeNgrams(text);
+    const bpeFeatures = features.filter((token) => token.startsWith("bpe:")).slice(0, 12);
+    const otherFeatures = features.filter((token) => !token.startsWith("bpe:")).slice(0, 48 - bpeFeatures.length);
+    const toks = [...otherFeatures, ...bpeFeatures];
     const ids: number[] = [];
     for (let i = 0; i < toks.length; i++) {
       ids.push(hashTokenIndex(toks[i], SUB_VOCAB_BUCKETS).idx);

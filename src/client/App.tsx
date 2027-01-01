@@ -276,17 +276,20 @@ export function App() {
   ];
 
   return (
-    <div className={`flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-[#0B0F17] dark:text-slate-100 ${desktopLayout ? "min-w-[1160px]" : "w-full"}`}>
+    <div className="flex min-h-dvh min-w-0 flex-col bg-slate-50 text-slate-900 dark:bg-[#0B0F17] dark:text-slate-100">
       {/* Three-Zone Top Bar */}
-        <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-8 border-b border-slate-200 bg-white px-4 dark:border-slate-800 dark:bg-[#0F1520] sm:px-6">
+        <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 dark:border-slate-800 dark:bg-[#0F1520] sm:gap-6 sm:px-6">
           <a
             href="/"
-            className="text-base font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
+            className="flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100 sm:text-base"
           >
-            My Model
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white shadow-sm">
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <span className="hidden sm:inline">My Model</span>
           </a>
 
-          <nav className="flex items-center gap-6 text-sm font-medium" aria-label="Primary navigation">
+          <nav className="flex min-w-0 items-center gap-1 text-sm font-medium sm:gap-2" aria-label="Primary navigation">
             {(
               [
                 { id: "assistant", label: "Assistant" },
@@ -301,7 +304,7 @@ export function App() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`border-b-2 py-4 text-sm transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-500 ${
+                  className={`border-b-2 px-1.5 py-4 text-xs transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-500 sm:px-3 sm:text-sm ${
                     active
                       ? "border-blue-600 text-slate-900 dark:border-blue-400 dark:text-slate-100"
                       : "border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
@@ -327,11 +330,11 @@ export function App() {
         </header>
 
         {/* Main Workspace */}
-        <div className="flex flex-1 items-start">
+        <div className="flex min-h-0 min-w-0 flex-1 items-stretch">
           {/* Desktop Sidebar (sticky & independently scrollable) */}
           <aside
             className={`${
-              desktopLayout ? "flex" : "hidden lg:flex"
+              desktopLayout ? "hidden xl:flex" : "hidden lg:flex"
             } sticky top-14 h-[calc(100vh-3.5rem)] w-64 shrink-0 flex-col justify-between overflow-y-auto border-r border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#0F1520]`}
           >
           <div className="space-y-6">
@@ -445,7 +448,7 @@ export function App() {
         </aside>
 
         {/* Active View */}
-        <main className="min-w-0 flex-1">
+        <main className="min-h-0 min-w-0 flex-1">
           {activeTab === "assistant" && (
             <ChatInterface
               messages={messages}

@@ -2,10 +2,12 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Code2,
   Copy,
   Cpu,
   Download,
   FileCode2,
+  FilePlus,
   FileText,
   Folder,
   FolderGit2,
@@ -22,7 +24,16 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import type {
   ChatMessage,
   CreatedProjectMeta,
@@ -171,6 +182,10 @@ export function WorkspaceFiles({
   const [savingFile, setSavingFile] = useState(false);
   const [savedToast, setSavedToast] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [entryCreateKind, setEntryCreateKind] = useState<"file" | "folder" | null>(null);
+  const [entryPathInput, setEntryPathInput] = useState("");
+  const [entryCreateError, setEntryCreateError] = useState<string | null>(null);
+  const [isCreatingEntry, setIsCreatingEntry] = useState(false);
 
   // Synced IDE Chat & Project Self-Training state
   const [showChat, setShowChat] = useState(true);
@@ -200,8 +215,8 @@ export function WorkspaceFiles({
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
   const fileTree = useMemo(
-    () => buildFileTree(activeProject?.files ?? []),
-    [activeProject?.files]
+    () => buildFileTree(activeProject?.files ?? [], activeProject?.folders ?? []),
+    [activeProject?.files, activeProject?.folders]
   );
 
   // Reset tabs/buffers & auto-expand tree when active project changes
@@ -388,6 +403,59 @@ export function WorkspaceFiles({
       };
     });
     setCursorPos(getCursorPosition(nextValue, selectionStart));
+  };
+
+  const handleCreateWorkspaceEntry = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!activeProject || !entryCreateKind || !entryPathInput.trim() || isCreatingEntry) return;
+
+    setIsCreatingEntry(true);
+    setEntryCreateError(null);
+    try {
+      const resp = await fetch("/api/generated/entry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: activeProject.slug,
+          path: entryPathInput.trim(),
+          kind: entryCreateKind,
+        }),
+      });
+      const data = (await resp.json()) as { path?: string; error?: string };
+      if (!resp.ok || !data.path) {
+        setEntryCreateError(data.error ?? "Unable to create workspace entry.");
+        return;
+      }
+
+      const createdPath = data.path;
+      const pathParts = createdPath.split("/");
+      const folderParts = entryCreateKind === "folder" ? pathParts : pathParts.slice(0, -1);
+      const parentFolders = folderParts.map((_, index) => folderParts.slice(0, index + 1).join("/"));
+      setExpandedFolders((prev) => new Set([...prev, ...parentFolders]));
+      onRefresh();
+
+      if (entryCreateKind === "file") {
+        setBuffers((prev) => ({
+          ...prev,
+          [createdPath]: {
+            savedContent: "",
+            draftContent: "",
+            isLoading: false,
+            error: null,
+          },
+        }));
+        setOpenTabs((prev) => (prev.includes(createdPath) ? prev : [...prev, createdPath]));
+        setActiveFile(createdPath);
+        setCursorPos({ line: 1, col: 1 });
+      }
+
+      setEntryCreateKind(null);
+      setEntryPathInput("");
+    } catch {
+      setEntryCreateError("Network error while creating workspace entry.");
+    } finally {
+      setIsCreatingEntry(false);
+    }
   };
 
   const handleEditorKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -827,16 +895,20 @@ export function WorkspaceFiles({
   };
 
   return (
-    <div className="px-4 py-5 sm:px-6">
-      <div className="mx-auto flex w-full max-w-[1440px] flex-col space-y-4">
+    <div className="min-w-0 px-3 py-4 sm:px-6 sm:py-5">
+      <div className="mx-auto flex w-full max-w-[1600px] min-w-0 flex-col space-y-5">
         {/* IDE Top Header */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-              Workspace IDE & GitHub Analyzer
+            <div className="mb-1 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.12em] text-blue-600 dark:text-blue-400">
+              <Code2 className="h-3.5 w-3.5" />
+              <span>Developer workspace</span>
+            </div>
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+              Workspace IDE
             </h1>
-            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-              Project tree, live code editor, targeted Sub-LLM training & synced chat under{" "}
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+              Browse files, edit code, and chat with your project context under{" "}
               <span className="font-mono">workspace/apps/</span>
             </p>
           </div>
@@ -845,6 +917,7 @@ export function WorkspaceFiles({
               type="button"
               disabled={!activeProject || isTrainingProject}
               onClick={() => void handleTrainActiveProject()}
+              title="Train the local project capability classifiers; this does not fine-tune a generative model"
               className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-50 px-3 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-100 disabled:opacity-45 dark:border-blue-500/40 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-900/50 whitespace-nowrap shrink-0"
             >
               {isTrainingProject ? (
@@ -852,7 +925,7 @@ export function WorkspaceFiles({
               ) : (
                 <Cpu className="h-3.5 w-3.5" />
               )}
-              <span>{isTrainingProject ? "Training LLMs..." : "Train LLMs"}</span>
+              <span>{isTrainingProject ? "Training..." : "Train Classifiers"}</span>
             </button>
             <button
               type="button"
@@ -890,8 +963,8 @@ export function WorkspaceFiles({
 
         {/* Main 3-Pane IDE Split: Left Project Tree | Center Code Editor | Right Synced Chat */}
         <div
-          className={`flex gap-3 ${
-            desktopLayout ? "flex-row items-stretch" : "flex-col lg:flex-row lg:items-stretch"
+          className={`flex min-w-0 gap-3 ${
+            desktopLayout ? "flex-col items-stretch xl:flex-row" : "flex-col items-stretch lg:flex-row"
           }`}
         >
           {/* LEFT SIDEBAR: Add Project + Android Studio Project Tree */}
@@ -899,12 +972,12 @@ export function WorkspaceFiles({
             className={`${
               showChat
                 ? desktopLayout
-                  ? "w-[250px] xl:w-[270px] shrink-0 h-[720px]"
+                  ? "h-[360px] w-full shrink-0 xl:h-[720px] xl:w-[250px] 2xl:w-[270px]"
                   : "lg:w-[250px] xl:w-[270px] lg:shrink-0 lg:h-[720px]"
                 : desktopLayout
-                ? "w-[290px] xl:w-[310px] shrink-0 h-[720px]"
+                ? "h-[360px] w-full shrink-0 xl:h-[720px] xl:w-[290px] 2xl:w-[310px]"
                 : "lg:w-[290px] xl:w-[310px] lg:shrink-0 lg:h-[720px]"
-            } flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#131A26]`}
+            } flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-[#131A26]`}
           >
             {/* Active Project Selector + Actions */}
             <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
@@ -1226,6 +1299,32 @@ export function WorkspaceFiles({
                 <div className="flex items-center gap-2 font-normal">
                   <button
                     type="button"
+                    onClick={() => {
+                      setEntryCreateKind("file");
+                      setEntryPathInput("");
+                      setEntryCreateError(null);
+                    }}
+                    title="Create a file in the shared workspace"
+                    aria-label="Create file"
+                    className="rounded p-1 text-slate-500 transition-colors hover:bg-slate-200 hover:text-blue-600 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-blue-400"
+                  >
+                    <FilePlus className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEntryCreateKind("folder");
+                      setEntryPathInput("");
+                      setEntryCreateError(null);
+                    }}
+                    title="Create a folder in the shared workspace"
+                    aria-label="Create folder"
+                    className="rounded p-1 text-slate-500 transition-colors hover:bg-slate-200 hover:text-blue-600 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-blue-400"
+                  >
+                    <FolderPlus className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setExpandedFolders(new Set(collectAllFolderPaths(fileTree)))}
                     className="hover:text-slate-900 dark:hover:text-slate-200"
                   >
@@ -1241,6 +1340,57 @@ export function WorkspaceFiles({
                 </div>
               )}
             </div>
+
+            {entryCreateKind && activeProject && (
+              <form
+                onSubmit={(event) => void handleCreateWorkspaceEntry(event)}
+                className="space-y-2 border-b border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-[#0D121B]"
+              >
+                <label
+                  htmlFor="workspace-entry-path"
+                  className="block text-[11px] font-medium text-slate-700 dark:text-slate-300"
+                >
+                  New {entryCreateKind === "file" ? "file" : "folder"} path
+                </label>
+                <input
+                  id="workspace-entry-path"
+                  type="text"
+                  autoFocus
+                  value={entryPathInput}
+                  onChange={(event) => setEntryPathInput(event.target.value)}
+                  placeholder={entryCreateKind === "file" ? "src/main.rs" : "assets/icons"}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 outline-none transition-colors focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 dark:border-slate-700 dark:bg-[#131A26] dark:text-slate-100"
+                />
+                <p className="text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                  Relative to {activeProject.slug}. Missing parent folders are created automatically.
+                </p>
+                {entryCreateError && (
+                  <p className="text-[11px] text-red-600 dark:text-red-400" role="alert">
+                    {entryCreateError}
+                  </p>
+                )}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEntryCreateKind(null);
+                      setEntryCreateError(null);
+                    }}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!entryPathInput.trim() || isCreatingEntry}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isCreatingEntry && <Loader2 className="h-3 w-3 animate-spin" />}
+                    Create {entryCreateKind}
+                  </button>
+                </div>
+              </form>
+            )}
 
             {/* Hierarchical Collapsible Folder/File Tree */}
             <div className="min-h-0 flex-1 overflow-y-auto py-1.5">
@@ -1268,8 +1418,8 @@ export function WorkspaceFiles({
           {/* CENTER CODE EDITOR */}
           <section
             className={`${
-              desktopLayout ? "min-w-0 flex-1 h-[720px]" : "min-w-0 flex-1 min-h-[540px] lg:h-[720px]"
-            } flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#131A26]`}
+              desktopLayout ? "h-[640px] min-w-0 flex-1 xl:h-[720px]" : "min-h-[540px] min-w-0 flex-1 lg:h-[720px]"
+            } flex min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-[#131A26]`}
           >
             {/* Open Editor Tabs Bar */}
             <div className="flex items-center overflow-x-auto border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-[#0F1520]">
@@ -1451,7 +1601,7 @@ export function WorkspaceFiles({
             <div
               className={
                 desktopLayout
-                  ? "w-[330px] xl:w-[350px] shrink-0 h-[720px]"
+                  ? "h-[520px] w-full shrink-0 xl:h-[720px] xl:w-[330px] 2xl:w-[350px]"
                   : "h-[520px] lg:w-[330px] xl:w-[350px] lg:shrink-0 lg:h-[720px]"
               }
             >
