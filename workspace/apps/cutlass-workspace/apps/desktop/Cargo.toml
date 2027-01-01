@@ -1,0 +1,10 @@
+[package]
+name = "cutlass_desktop"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tokio.workspace = true
+cutlass_core.workspace = true
+cutlass_engine.workspace = true

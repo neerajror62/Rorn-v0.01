@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/cutlass_core",
+    "crates/cutlass_engine",
+    "apps/desktop",
+    "crates/cutlass_mcp",
+    "crates/android_jni",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["Local Self-LLM Workspace Synthesizer"]
+
+[workspace.dependencies]
+anyhow = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.40", features = ["full"] }
+cutlass_core = { path = "crates/cutlass_core" }
+cutlass_engine = { path = "crates/cutlass_engine" }

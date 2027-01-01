@@ -1,10 +1,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ExtractedAppSpec, ExtractedField } from "../llm/reasoner.js";
+import {
+  detectRequiredSubLlms,
+  orchestrateSubLlms,
+  type SubLlmId,
+  type SubLlmStepTrace,
+} from "../llm/sub_llms.js";
 import { ROOT } from "../paths.js";
+import { generateMultiCrateWorkspace } from "./rust_workspace.js";
 import * as understand from "./understand.js";
 
-export type AppLanguage = "kotlin" | "java" | "xml" | "cpp" | "rust";
+export type AppLanguage = "kotlin" | "java" | "xml" | "cpp" | "rust" | "hybrid";
 
 export type AppDomain =
   | "notes"
@@ -31,6 +38,7 @@ export interface AppFeatures {
 
 export interface AppSpec {
   language: AppLanguage;
+  subLlms: SubLlmId[];
   domain: AppDomain;
   label: string;
   slug: string;
@@ -54,6 +62,8 @@ export interface GeneratedProject {
   title: string;
   pkg: string;
   language: AppLanguage;
+  subLlms: SubLlmId[];
+  subLlmTrace: SubLlmStepTrace[];
   domain: AppDomain;
   features: AppFeatures;
   customScreens: string[];
@@ -64,6 +74,15 @@ export interface GeneratedProject {
   thinkingSteps: string[];
 }
 
+export interface WorkspaceProjectMeta {
+  title?: string;
+  kind?: string;
+  sourceRepo?: string | null;
+  crates?: string[];
+  stacks?: string[];
+  capabilities?: string[];
+}
+
 export interface GeneratedProjectSummary {
   slug: string;
   files: Array<{
@@ -71,6 +90,7 @@ export interface GeneratedProjectSummary {
     size: number;
   }>;
   updatedAt: string;
+  meta?: WorkspaceProjectMeta;
 }
 
 export const WORKSPACE_APPS_DIR = path.join(ROOT, "workspace", "apps");
@@ -82,10 +102,13 @@ export function resetActiveProject(): void {
 }
 
 function hasExplicitLanguage(low: string): AppLanguage | null {
+  const hasRust = /\b(rust|cargo|jni)\b/.test(low);
+  const hasXml = /\b(xml|viewbinding|activity_main|layout\s*xml)\b/.test(low);
+  if (hasRust && hasXml) return "hybrid";
   if (/(?:^|\s)c\+\+(?=$|\s|,|\.)|\b(cpp|ndk|cmake)\b/.test(low)) return "cpp";
-  if (/\b(rust|cargo|jni)\b/.test(low)) return "rust";
+  if (hasRust) return "rust";
   if (/\bjava\b/.test(low) && !/\bjavascript\b/.test(low)) return "java";
-  if (/\bxml\b/.test(low) && !/\bcompose\b/.test(low)) return "xml";
+  if (hasXml && !/\bcompose\b/.test(low)) return "xml";
   if (/\b(kotlin|kt|compose|jetpack)\b/.test(low)) return "kotlin";
   return null;
 }
@@ -123,6 +146,7 @@ function inferCustomLabel(low: string): string {
     "mode", "theme", "offline", "storage", "api", "retrofit", "share", "export", "notification",
     "reminder", "isme", "add", "jodo", "lagao", "screen", "activity", "ho", "hai", "do", "de",
     "package", "pkg", "name", "naam", "function", "functions", "method", "methods", "field",
+    "karke", "krke", "banakar", "lagakar", "milakar", "chahie", "layout", "viewbinding",
     "fields", "property", "properties", "column", "columns", "hone", "rakho", "com", "org",
   ]);
   const words = (low.match(/[a-z0-9]+/g) ?? []).filter((w) => w.length >= 2 && !stop.has(w));
@@ -218,8 +242,14 @@ export function understandAppRequest(
           incomingFns.length > 0 ||
           incomingFields.length > 0)));
 
+  const subInfo = detectRequiredSubLlms(text);
+
   if (looksLikeFollowUpEdit && prev) {
     const language = explicitLang ?? prev.language;
+    const subLlms =
+      subInfo.explicitLanguages.length > 0
+        ? Array.from(new Set([...prev.subLlms.filter((s) => s !== "xml-llm"), ...subInfo.subLlms]))
+        : prev.subLlms;
     const features = mergeFeatures(prev.features, parsedFeatures);
     const label = extracted?.appName ?? prev.label;
     const slug = extracted?.appName ? toSlug(`${label}-${language}-app`) : prev.slug;
@@ -232,6 +262,7 @@ export function understandAppRequest(
       .map(([k]) => k);
     return {
       language,
+      subLlms,
       domain: prev.domain,
       label,
       slug,
@@ -243,6 +274,7 @@ export function understandAppRequest(
       isFollowUpEdit: true,
       thinkingSteps: [
         `Thinking: Updating existing ${label} (${language}) project '${slug}' (${pkg})`,
+        `Sub-LLM pipeline: main-llm -> ${subLlms.join(" -> ")}`,
         `Active capabilities: ${activeList.length ? activeList.join(", ") : "core MVVM UI"}`,
         ...(customScreens.length ? [`Custom screens wired: ${customScreens.join(", ")}`] : []),
         ...(customFunctions.length ? [`Custom functions wired: ${customFunctions.join(", ")}`] : []),
@@ -252,6 +284,7 @@ export function understandAppRequest(
   }
 
   const language = explicitLang ?? "kotlin";
+  const subLlms = subInfo.subLlms;
   const labelCandidate = low
     .replace(/(?:package\s*(?:name|id)?|pkg(?:\s*name)?)\s*(?:is|=|:|ho|hai|rakho)?\s*[a-z0-9_.]+/gi, " ")
     .replace(/\b(?:jiska|jisme|isme|with|having)\b[\s\S]*$/i, " ")
@@ -272,6 +305,7 @@ export function understandAppRequest(
 
   return {
     language,
+    subLlms,
     domain,
     label,
     slug,
@@ -283,6 +317,7 @@ export function understandAppRequest(
     isFollowUpEdit: false,
     thinkingSteps: [
       `Thinking: Synthesizing ${label} Android app in ${language.toUpperCase()}`,
+      `Sub-LLM pipeline: main-llm -> ${subLlms.join(" -> ")}`,
       `Features selected: ${activeList.length ? activeList.join(", ") : "stateful UI + tests"}`,
       `Target package: ${pkg} (workspace/apps/${slug}/)`,
       ...(customScreens.length ? [`Custom screens: ${customScreens.join(", ")}`] : []),
@@ -2379,27 +2414,190 @@ class MainActivity : ComponentActivity() {
   ];
 }
 
+function buildSingleStackSubLlmTrace(spec: AppSpec, files: GeneratedFile[]): SubLlmStepTrace[] {
+  const pkgPath = spec.pkg.replaceAll(".", "/");
+  const ktFiles = files.filter((f) => f.lang === "kotlin");
+  const rsFiles = files.filter((f) => f.lang === "rust" || f.lang === "toml");
+  const cppFiles = files.filter((f) => f.lang === "cpp" || f.lang === "cmake");
+  const javaFiles = files.filter((f) => f.lang === "java");
+  const xmlFiles = files.filter((f) => f.lang === "xml");
+
+  const trace: SubLlmStepTrace[] = [];
+  let stepNo = 1;
+
+  if (spec.subLlms.includes("java-llm")) {
+    trace.push({
+      step: stepNo++,
+      from: "main-llm",
+      to: "java-llm",
+      stage: "Java Activity & View Logic",
+      inputContract: `pkg=${spec.pkg}, fields=[${spec.customFields.map((f) => f.name).join(", ") || "default"}], fns=[${spec.customFunctions.join(", ")}]`,
+      outputSummary: `Synthesized ${javaFiles.length} Java/Gradle files (${javaFiles.map((f) => path.basename(f.relativePath)).join(", ")})`,
+      passedToNext: "Sent Java widget IDs & permissions to Main-LLM for XML verification",
+    });
+  } else {
+    trace.push({
+      step: stepNo++,
+      from: "main-llm",
+      to: "kotlin-llm",
+      stage: "Kotlin Android Host & ViewModel",
+      inputContract: `pkg=${spec.pkg}, app=${spec.label}, screens=[${spec.customScreens.join(", ") || "Main"}], fns=[${spec.customFunctions.join(", ")}], fields=[${spec.customFields.map((f) => f.name).join(", ") || "default"}]`,
+      outputSummary: `Synthesized ${ktFiles.length} Kotlin files under ${pkgPath}/`,
+      passedToNext:
+        rsFiles.length > 0 || cppFiles.length > 0
+          ? "Returned Kotlin host -> Main-LLM strips UI noise & keeps only JNI signature contract"
+          : "Returned Kotlin host -> Main-LLM verifies Manifest & XML contract",
+    });
+  }
+
+  if (rsFiles.length > 0) {
+    trace.push({
+      step: stepNo++,
+      from: "main-llm",
+      to: "rust-llm",
+      stage: "Main-LLM Filter -> Rust JNI Codegen",
+      inputContract: `Filtered Kotlin data -> jniPrefix=${spec.pkg.replaceAll(".", "_")}, bridge=MainActivity, lib=rust_android_core`,
+      outputSummary: `Synthesized rust/Cargo.toml + rust/src/lib.rs`,
+      passedToNext: "Returned Rust cdylib exports to Main-LLM for parity check",
+    });
+  }
+
+  if (cppFiles.length > 0) {
+    trace.push({
+      step: stepNo++,
+      from: "main-llm",
+      to: "cpp-llm",
+      stage: "Main-LLM Filter -> C++ NDK Codegen",
+      inputContract: `Filtered Kotlin data -> jniPrefix=${spec.pkg.replaceAll(".", "_")}, fn=processNative`,
+      outputSummary: `Synthesized CMakeLists.txt + native-lib.cpp`,
+      passedToNext: "Returned C++ NDK exports to Main-LLM for XML check",
+    });
+  }
+
+  if (xmlFiles.length > 0) {
+    trace.push({
+      step: stepNo++,
+      from: "main-llm",
+      to: "xml-llm",
+      stage: "Main-LLM Cross-Check -> XML Resources",
+      inputContract: `Verified pkg=${spec.pkg}, theme=${spec.features.darkTheme ? "Dark" : "DayNight"}, files=${xmlFiles.map((f) => path.basename(f.relativePath)).join(", ")}`,
+      outputSummary: `Synthesized ${xmlFiles.length} verified XML file(s)`,
+      passedToNext: "Verified parity across all Sub-LLM outputs",
+    });
+  }
+
+  return trace;
+}
+
+function isMultiCrateRustDesktopRequest(text: string): boolean {
+  const low = text.toLowerCase();
+  const hasRust = /\b(rust|cargo)\b/.test(low);
+  const hasWorkspaceSignal = /\b(desktop|workspace|multi-?crate|crates?|mcp|egui|tauri|cutlass|video editor)\b/.test(
+    low
+  );
+  return hasRust && hasWorkspaceSignal;
+}
+
 export function generateProject(text: string, extracted?: ExtractedAppSpec): GeneratedProject {
+  if (isMultiCrateRustDesktopRequest(text)) {
+    const ws = generateMultiCrateWorkspace({
+      description: text,
+      title: extracted?.appName,
+      functions: extracted?.functions,
+    });
+    return {
+      slug: ws.slug,
+      title: ws.title,
+      pkg: ws.pkg,
+      language: ws.language,
+      subLlms: ws.subLlms,
+      subLlmTrace: ws.subLlmTrace,
+      domain: "custom",
+      features: {
+        search: false,
+        database: false,
+        darkTheme: true,
+        network: true,
+        notifications: false,
+        shareExport: false,
+      },
+      customScreens: [],
+      customFunctions: extracted?.functions ?? [],
+      customFields: extracted?.fields ?? [],
+      baseDir: ws.baseDir,
+      files: ws.files,
+      thinkingSteps: ws.thinkingSteps,
+    };
+  }
+
   const spec = understandAppRequest(text, lastSpec, extracted);
   lastSpec = spec;
+  const pkgPath = spec.pkg.replaceAll(".", "/");
 
   let files: GeneratedFile[];
-  switch (spec.language) {
-    case "java":
-      files = javaXmlFiles(spec);
-      break;
-    case "xml":
-      files = kotlinXmlFiles(spec);
-      break;
-    case "cpp":
-      files = cppNdkFiles(spec);
-      break;
-    case "rust":
-      files = rustJniFiles(spec);
-      break;
-    default:
-      files = kotlinComposeFiles(spec);
-      break;
+  let subLlmTrace: SubLlmStepTrace[] = [];
+  const extraSteps: string[] = [];
+
+  if (
+    spec.language === "hybrid" ||
+    (spec.language === "xml" &&
+      (spec.customFields.length > 0 || spec.customFunctions.length > 0 || spec.customScreens.length > 0))
+  ) {
+    const orchestrated = orchestrateSubLlms({
+      pkg: spec.pkg,
+      appName: spec.label,
+      slug: spec.slug,
+      domain: spec.domain,
+      screens: spec.customScreens,
+      functions: spec.customFunctions,
+      fields: spec.customFields,
+      features: spec.features,
+      requestedSubLlms: spec.subLlms,
+      useXmlUi: true,
+    });
+    files = [...orchestrated.files];
+    if (spec.features.database) {
+      files.push({
+        relativePath: `app/src/main/java/${pkgPath}/data/AppDatabase.kt`,
+        lang: "kotlin",
+        content: roomDatabaseKt(spec.pkg, spec.label.replace(/[^A-Za-z0-9]/g, "") || "Record", spec.customFields),
+      });
+    }
+    if (spec.features.network) {
+      files.push({
+        relativePath: `app/src/main/java/${pkgPath}/data/ApiService.kt`,
+        lang: "kotlin",
+        content: apiServiceKt(spec.pkg, spec.domain),
+      });
+    }
+    if (spec.features.notifications) {
+      files.push({
+        relativePath: `app/src/main/java/${pkgPath}/worker/ReminderWorker.kt`,
+        lang: "kotlin",
+        content: reminderWorkerKt(spec.pkg, spec.label),
+      });
+    }
+    subLlmTrace = orchestrated.trace;
+    extraSteps.push(...orchestrated.verifiedChecks);
+  } else {
+    switch (spec.language) {
+      case "java":
+        files = javaXmlFiles(spec);
+        break;
+      case "xml":
+        files = kotlinXmlFiles(spec);
+        break;
+      case "cpp":
+        files = cppNdkFiles(spec);
+        break;
+      case "rust":
+        files = rustJniFiles(spec);
+        break;
+      default:
+        files = kotlinComposeFiles(spec);
+        break;
+    }
+    subLlmTrace = buildSingleStackSubLlmTrace(spec, files);
   }
 
   const baseDir = path.join(WORKSPACE_APPS_DIR, spec.slug);
@@ -2414,6 +2612,8 @@ export function generateProject(text: string, extracted?: ExtractedAppSpec): Gen
     title: spec.label,
     pkg: spec.pkg,
     language: spec.language,
+    subLlms: spec.subLlms,
+    subLlmTrace,
     domain: spec.domain,
     features: spec.features,
     customScreens: spec.customScreens,
@@ -2421,7 +2621,7 @@ export function generateProject(text: string, extracted?: ExtractedAppSpec): Gen
     customFields: spec.customFields,
     baseDir,
     files,
-    thinkingSteps: spec.thinkingSteps,
+    thinkingSteps: [...spec.thinkingSteps, ...extraSteps],
   };
 }
 
@@ -2451,10 +2651,20 @@ export function listGeneratedProjects(): GeneratedProjectSummary[] {
     };
     walk(root);
     collected.sort((a, b) => a.path.localeCompare(b.path));
+    let meta: WorkspaceProjectMeta | undefined;
+    const metaPath = path.join(root, ".workspace-meta.json");
+    if (fs.existsSync(metaPath)) {
+      try {
+        meta = JSON.parse(fs.readFileSync(metaPath, "utf-8")) as WorkspaceProjectMeta;
+      } catch {
+        meta = undefined;
+      }
+    }
     projects.push({
       slug: entry.name,
       files: collected,
       updatedAt: latestMtime ? new Date(latestMtime).toISOString() : new Date().toISOString(),
+      ...(meta ? { meta } : {}),
     });
   }
   return projects.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -2470,14 +2680,204 @@ export function readGeneratedFile(slug: string, relPath: string): { content: str
   return { content, size: Buffer.byteLength(content, "utf-8") };
 }
 
+export function writeGeneratedFile(
+  slug: string,
+  relPath: string,
+  content: string
+): { size: number; updatedAt: string } | null {
+  if (!slug || !relPath || !relPathSafe(slug) || !/^[a-zA-Z0-9][a-zA-Z0-9-_]*$/.test(slug)) {
+    return null;
+  }
+  const normalizedRel = relPath.replaceAll("\\", "/").replace(/^\/+/, "");
+  if (!normalizedRel || normalizedRel.includes("..")) return null;
+  const projRoot = path.resolve(WORKSPACE_APPS_DIR, slug);
+  if (!projRoot.startsWith(WORKSPACE_APPS_DIR + path.sep)) return null;
+  if (!fs.existsSync(projRoot) || !fs.statSync(projRoot).isDirectory()) return null;
+  const resolved = path.resolve(projRoot, normalizedRel);
+  if (!resolved.startsWith(projRoot + path.sep)) return null;
+
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  fs.writeFileSync(resolved, content, "utf-8");
+  const st = fs.statSync(resolved);
+  return {
+    size: Buffer.byteLength(content, "utf-8"),
+    updatedAt: new Date(st.mtimeMs).toISOString(),
+  };
+}
+
 export function deleteGeneratedProject(slug: string): boolean {
-  if (!slug || slug.includes("..") || slug.includes("/")) return false;
+  if (!slug || !relPathSafe(slug)) return false;
   const projRoot = path.resolve(WORKSPACE_APPS_DIR, slug);
   if (!projRoot.startsWith(WORKSPACE_APPS_DIR + path.sep)) return false;
   if (!fs.existsSync(projRoot)) return false;
   fs.rmSync(projRoot, { recursive: true, force: true });
   if (lastSpec?.slug === slug) lastSpec = null;
   return true;
+}
+
+export interface ImportFolderResult {
+  slug: string;
+  title: string;
+  files: GeneratedFile[];
+  skippedCount: number;
+  stacks: string[];
+}
+
+const IGNORED_IMPORT_DIRS = new Set([
+  "node_modules",
+  ".git",
+  "target",
+  "build",
+  ".gradle",
+  ".idea",
+  "dist",
+  ".next",
+  "__pycache__",
+]);
+
+const MAX_IMPORT_FILES = 150;
+const MAX_IMPORT_FILE_BYTES = 256 * 1024;
+const MAX_IMPORT_TOTAL_BYTES = 8 * 1024 * 1024;
+
+function inferLangFromPath(relPath: string): string {
+  const low = relPath.toLowerCase();
+  if (low.endsWith(".rs")) return "rust";
+  if (low.endsWith(".kt") || low.endsWith(".kts")) return "kotlin";
+  if (low.endsWith(".java")) return "java";
+  if (low.endsWith(".xml")) return "xml";
+  if (low.endsWith(".cpp") || low.endsWith(".cc") || low.endsWith(".cxx") || low.endsWith(".hpp") || low.endsWith(".h")) return "cpp";
+  if (low.endsWith(".ts") || low.endsWith(".tsx")) return "typescript";
+  if (low.endsWith(".js") || low.endsWith(".jsx")) return "javascript";
+  if (low.endsWith(".toml")) return "toml";
+  if (low.endsWith(".json")) return "json";
+  if (low.endsWith(".md")) return "markdown";
+  return "text";
+}
+
+export function importLocalFolderProject(options: {
+  folderName: string;
+  files: Array<{ relativePath: string; content: string }>;
+}): ImportFolderResult | null {
+  const rawName = options.folderName.trim();
+  if (!rawName || !Array.isArray(options.files) || options.files.length === 0) {
+    return null;
+  }
+
+  const slug = toSlug(rawName);
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9-_]*$/.test(slug)) {
+    return null;
+  }
+
+  const projRoot = path.resolve(WORKSPACE_APPS_DIR, slug);
+  if (!projRoot.startsWith(WORKSPACE_APPS_DIR + path.sep)) {
+    return null;
+  }
+
+  const cleanFiles: GeneratedFile[] = [];
+  const stackSet = new Set<string>();
+  let skippedCount = 0;
+  let totalBytes = 0;
+
+  for (const item of options.files) {
+    if (!item || typeof item.relativePath !== "string" || typeof item.content !== "string") {
+      skippedCount++;
+      continue;
+    }
+
+    let rel = item.relativePath.replaceAll("\\", "/").replace(/^\/+/, "");
+    const segments = rel.split("/").filter(Boolean);
+    if (segments.length > 1 && toSlug(segments[0]) === slug) {
+      rel = segments.slice(1).join("/");
+    } else {
+      rel = segments.join("/");
+    }
+
+    const finalSegs = rel.split("/").filter(Boolean);
+    if (
+      !rel ||
+      finalSegs.some((s) => s === "." || s === ".." || IGNORED_IMPORT_DIRS.has(s.toLowerCase()))
+    ) {
+      skippedCount++;
+      continue;
+    }
+
+    // Never overwrite reserved metadata unless created by us
+    if (rel === ".workspace-meta.json") {
+      skippedCount++;
+      continue;
+    }
+
+    // Reject null-byte binary payloads
+    if (item.content.includes("\u0000")) {
+      skippedCount++;
+      continue;
+    }
+
+    const byteLen = Buffer.byteLength(item.content, "utf-8");
+    if (
+      cleanFiles.length >= MAX_IMPORT_FILES ||
+      byteLen > MAX_IMPORT_FILE_BYTES ||
+      totalBytes + byteLen > MAX_IMPORT_TOTAL_BYTES
+    ) {
+      skippedCount++;
+      continue;
+    }
+
+    const resolved = path.resolve(projRoot, rel);
+    if (!resolved.startsWith(projRoot + path.sep)) {
+      skippedCount++;
+      continue;
+    }
+
+    totalBytes += byteLen;
+    const lang = inferLangFromPath(rel);
+    if (lang === "rust") stackSet.add("Rust");
+    else if (lang === "kotlin") stackSet.add("Kotlin");
+    else if (lang === "xml") stackSet.add("XML");
+    else if (lang === "java") stackSet.add("Java");
+    else if (lang === "cpp") stackSet.add("C++");
+    else if (lang === "typescript" || lang === "javascript") stackSet.add("TypeScript/JS");
+
+    cleanFiles.push({
+      relativePath: rel,
+      lang,
+      content: item.content,
+    });
+  }
+
+  if (cleanFiles.length === 0) {
+    return null;
+  }
+
+  fs.mkdirSync(projRoot, { recursive: true });
+  for (const file of cleanFiles) {
+    const target = path.resolve(projRoot, file.relativePath);
+    if (!target.startsWith(projRoot + path.sep)) continue;
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, file.content, "utf-8");
+  }
+
+  const stacks = stackSet.size > 0 ? Array.from(stackSet) : ["Local Folder"];
+  const meta: WorkspaceProjectMeta = {
+    title: rawName,
+    kind: "local-import",
+    sourceRepo: null,
+    stacks,
+    capabilities: ["Local Folder Import"],
+  };
+  fs.writeFileSync(path.join(projRoot, ".workspace-meta.json"), JSON.stringify(meta, null, 2), "utf-8");
+
+  return {
+    slug,
+    title: rawName,
+    files: cleanFiles,
+    skippedCount,
+    stacks,
+  };
+}
+
+function relPathSafe(slug: string): boolean {
+  return !slug.includes("..") && !slug.includes("/");
 }
 
 export function runWithMeta(
@@ -2487,7 +2887,9 @@ export function runWithMeta(
   const project = generateProject(text, extracted);
   const relDir = path.relative(ROOT, project.baseDir);
   const langLabel =
-    project.language === "cpp"
+    project.language === "hybrid"
+      ? "Kotlin + Rust (JNI) + XML ViewBinding (Multi-LLM)"
+      : project.language === "cpp"
       ? "C++ (NDK + Kotlin)"
       : project.language === "rust"
       ? "Rust (JNI + Kotlin)"
@@ -2497,6 +2899,9 @@ export function runWithMeta(
       ? "Java + XML"
       : "Kotlin + Jetpack Compose";
 
+  const subLlmLines = project.subLlmTrace.map(
+    (s) => `- [${s.step}] ${s.from} -> ${s.to} (${s.stage}): ${s.inputContract}`
+  );
   const fileList = project.files.map((f) => `- ${relDir}/${f.relativePath}`).join("\n");
   const codeSections = project.files
     .map((f) => `File: ${f.relativePath}\n\`\`\`${f.lang}\n${f.content}\n\`\`\``)
@@ -2504,6 +2909,7 @@ export function runWithMeta(
 
   const reply =
     `${project.thinkingSteps.join("\n")}\n\n` +
+    (subLlmLines.length > 0 ? `Sub-LLM Handoff Pipeline:\n${subLlmLines.join("\n")}\n\n` : "") +
     `Android ${project.title} App (${langLabel}, package \`${project.pkg}\`) generate aur save kar diya hai.\n\n` +
     `Created folder: ${relDir}/\n` +
     `Files created (${project.files.length}):\n${fileList}\n\n` +

@@ -1,0 +1,42 @@
+{
+  "facts": [
+    {
+      "title": "Project shop-kotlin-app",
+      "body": "Analyzed workspace project \"shop-kotlin-app\" (7 files). Stack breakdown: Kotlin (6 files, 347 lines -> kotlin-llm), XML (1 files, 19 lines -> xml-llm).",
+      "source": "project:shop-kotlin-app"
+    },
+    {
+      "title": "Project shop-hybrid-app",
+      "body": "Analyzed workspace project \"shop-hybrid-app\" (12 files). Stack breakdown: Kotlin (6 files, 228 lines -> kotlin-llm), XML (4 files, 107 lines -> xml-llm), Rust (2 files, 60 lines -> rust-llm).",
+      "source": "project:shop-hybrid-app"
+    },
+    {
+      "title": "Project cutlass-workspace",
+      "body": "Analyzed workspace project \"cutlass-workspace\" (17 files). Stack breakdown: Rust (11 files, 309 lines -> rust-llm), Kotlin (3 files, 62 lines -> kotlin-llm), Docs/Config (2 files, 55 lines -> main-llm), XML (1 files, 12 lines -> xml-llm). .workspace-meta.json: { \"title\": \"Cutlass Studio\", \"kind\": \"rust-desktop-workspace\", \"sourceRepo\": \"1mrnewton/cutlass\", \"crates\": [ \"crates/cutlass_core\", \"crates/cutlass_engine\", \"apps/desktop\", \"crates/cutlass_mcp\", \"crates/android_jni\" ], \"stacks\": [ \"Multi-Crate Rust Cargo Work | README.md: # Cutlass Studio Generated Multi-Crate Rust & Desktop Workspace modeled after `1mrnewton/cutlass`. ## Architecture - `Cargo.toml`: Workspace manifest managing 5 member crates - `crates/cutlass_core`: Pure domain models, deterministic edits & unit tests - `crat",
+      "source": "project:cutlass-workspace"
+    },
+    {
+      "title": "Project my-local-rust-app",
+      "body": "Analyzed workspace project \"my-local-rust-app\" (4 files). Stack breakdown: Docs/Config (1 files, 12 lines -> main-llm), Rust (2 files, 9 lines -> rust-llm), Kotlin (1 files, 6 lines -> kotlin-llm). .workspace-meta.json: { \"title\": \"my-local-rust-app\", \"kind\": \"local-import\", \"sourceRepo\": null, \"stacks\": [ \"Kotlin\", \"Rust\" ], \"capabilities\": [ \"Local Folder Import\" ] }",
+      "source": "project:my-local-rust-app"
+    }
+  ],
+  "reinforcements": [
+    {
+      "text": "shop-kotlin-app android project kotlin xml",
+      "label": "apps"
+    },
+    {
+      "text": "shop-hybrid-app rust cargo workspace desktop kotlin xml rust",
+      "label": "apps"
+    },
+    {
+      "text": "cutlass-workspace rust cargo workspace desktop rust kotlin docs/config xml",
+      "label": "apps"
+    },
+    {
+      "text": "my-local-rust-app rust cargo workspace desktop docs/config rust kotlin",
+      "label": "apps"
+    }
+  ]
+}

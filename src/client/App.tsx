@@ -14,6 +14,7 @@ import type {
   RouteSummary,
   SkillCatalogResponse,
   SkillSetInfo,
+  SubLlmStepTrace,
   ThemeMode,
 } from "./types";
 
@@ -60,6 +61,10 @@ export function App() {
       // ignore storage errors
     }
   }, [desktopLayout]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, [activeTab]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -115,7 +120,7 @@ export function App() {
   }, [refreshGeneratedProjects, refreshLlmStats]);
 
   const sendMessage = useCallback(
-    async (text: string) => {
+    async (text: string, options?: { stayOnCurrentTab?: boolean }) => {
       const trimmed = text.trim();
       if (!trimmed || isSending) return;
 
@@ -128,7 +133,9 @@ export function App() {
 
       setMessages((prev) => [...prev, userMsg]);
       setIsSending(true);
-      setActiveTab("assistant");
+      if (!options?.stayOnCurrentTab) {
+        setActiveTab("assistant");
+      }
 
       try {
         const resp = await fetch("/chat", {
@@ -141,6 +148,7 @@ export function App() {
           loaded?: string[];
           steps?: string[];
           thinking?: string[];
+          subLlmTrace?: SubLlmStepTrace[];
           extractedSpec?: ExtractedAppSpec;
           route?: RouteSummary;
           createdProject?: CreatedProjectMeta;
@@ -162,6 +170,7 @@ export function App() {
           timestamp: formatTime(),
           steps: data.steps ?? [],
           thinking: data.thinking,
+          subLlmTrace: data.subLlmTrace,
           extractedSpec: data.extractedSpec,
           route: data.route,
           createdProject: data.createdProject,
@@ -182,6 +191,29 @@ export function App() {
       }
     },
     [isSending, refreshGeneratedProjects, refreshLlmStats, routeOverride]
+  );
+
+  const appendAssistantMessage = useCallback(
+    (
+      text: string,
+      meta?: {
+        steps?: string[];
+        thinking?: string[];
+        createdProject?: CreatedProjectMeta;
+      }
+    ) => {
+      const assistantMsg: ChatMessage = {
+        id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        role: "assistant",
+        text,
+        timestamp: formatTime(),
+        steps: meta?.steps,
+        thinking: meta?.thinking,
+        createdProject: meta?.createdProject,
+      };
+      setMessages((prev) => [...prev, assistantMsg]);
+    },
+    []
   );
 
   const handleToggleAutoOnline = async (nextVal: boolean) => {
@@ -438,6 +470,7 @@ export function App() {
               loadedSkills={loadedSkills}
               llmStats={llmStats}
               onRunCommand={sendMessage}
+              onStatsUpdated={setLlmStats}
             />
           )}
           {activeTab === "files" && (
@@ -445,9 +478,15 @@ export function App() {
               projects={generatedProjects}
               selectedSlug={selectedProjectSlug}
               desktopLayout={desktopLayout}
+              messages={messages}
+              isSending={isSending}
               onSelectSlug={setSelectedProjectSlug}
               onRefresh={refreshGeneratedProjects}
-              onCreateStarter={sendMessage}
+              onSend={(text) => void sendMessage(text, { stayOnCurrentTab: true })}
+              onRetry={(text) => void sendMessage(text, { stayOnCurrentTab: true })}
+              onClear={handleClearChat}
+              onAppendAssistantMessage={appendAssistantMessage}
+              onStatsUpdated={setLlmStats}
             />
           )}
           {activeTab === "guide" && <CommandGuide onRunCommand={sendMessage} />}

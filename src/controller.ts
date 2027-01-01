@@ -1,6 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
+import {
+  formatProjectTrainingSummary,
+  trainLlmsOnFiles,
+  trainLlmsOnWorkspaceProject,
+} from "./llm/project_trainer.js";
 import { localThinkingLLM, type ExtractedAppSpec } from "./llm/reasoner.js";
+import type { SubLlmStepTrace } from "./llm/sub_llms.js";
 import { AGENT_SKILLS_DIR } from "./paths.js";
 import { localRouter, type RouteDecision, type RouteOverride, type SkillCategory } from "./router.js";
 
@@ -31,6 +37,8 @@ import * as memorySkill from "./skills/memory.js";
 import * as online from "./skills/online.js";
 import * as password from "./skills/password.js";
 import * as planner from "./skills/planner.js";
+import * as repoAnalyzer from "./skills/repo_analyzer.js";
+import * as rustWorkspace from "./skills/rust_workspace.js";
 import * as solver from "./skills/solver.js";
 import * as spelling from "./skills/spelling.js";
 import * as todo from "./skills/todo.js";
@@ -95,6 +103,7 @@ export interface ChatResult {
   loaded: string[];
   steps: string[];
   thinking?: string[];
+  subLlmTrace?: SubLlmStepTrace[];
   extractedSpec?: ExtractedAppSpec;
   route: RouteSummary;
   createdProject?: CreatedProjectMeta;
@@ -161,11 +170,16 @@ export async function reply(
   steps.push(`Bhasha: ${decision.language}`);
   steps.push(`Route: ${decision.category} (${decision.target})`);
 
-  const respond = (out: string, createdProject?: CreatedProjectMeta): ChatResult => ({
+  const respond = (
+    out: string,
+    createdProject?: CreatedProjectMeta,
+    subLlmTrace?: SubLlmStepTrace[]
+  ): ChatResult => ({
     reply: out,
     loaded: Array.from(loadedSet),
     steps,
     thinking: reasoning.thoughts,
+    ...(subLlmTrace && subLlmTrace.length > 0 ? { subLlmTrace } : {}),
     ...(hasExtractedSlots ? { extractedSpec: reasoning.extracted } : {}),
     route: {
       category: decision.category,
@@ -189,13 +203,49 @@ export async function reply(
           "Teach format use karein: 'sikho fact: Topic => Explanation' ya 'reinforce: apps | your sample prompt'"
       );
     }
+    case "llm_train_project": {
+      const existing = apps.listGeneratedProjects();
+      const mentioned = existing.find((p) => text.toLowerCase().includes(p.slug.toLowerCase()));
+      const slugMatch = text.match(/\b([a-z0-9]+(?:-[a-z0-9]+)+)\b/i);
+      const targetSlug = mentioned?.slug ?? slugMatch?.[1] ?? existing[0]?.slug ?? "";
+      if (!targetSlug) {
+        return respond("Workspace mein abhi koi project nahi hai. Pehle ek project add karein fir main uske code par targeted Sub-LLM training karunga.");
+      }
+      const report = trainLlmsOnWorkspaceProject(targetSlug, 2);
+      if (!report) {
+        return respond(`Project \`${targetSlug}\` workspace mein nahi mila.`);
+      }
+      for (const s of report.trainedSubLlms) {
+        steps.push(`Trained ${s.id} (+${s.samplesAdded} samples, ${s.validationAccuracy}%)`);
+      }
+      return respond(formatProjectTrainingSummary(report));
+    }
+    case "llm_train": {
+      const res = localThinkingLLM.trainAllModels(2);
+      const st = res.stats;
+      const rows = [
+        `- main-llm: ${st.mainParameterCount.toLocaleString()} params | epochs=${st.epochsCompleted} | loss=${st.trainLoss} | val_acc=${st.validationAccuracy}%`,
+        ...st.subLlmDetails.map(
+          (sub) =>
+            `- ${sub.id}: ${sub.parameterCount.toLocaleString()} params | epochs=${sub.epochsCompleted} | loss=${sub.trainLoss} | val_acc=${sub.validationAccuracy}%`
+        ),
+      ];
+      return respond(
+        [
+          `Completed +${res.epochs} training epochs across ALL 6 LLMs (${st.totalParameters.toLocaleString()} total parameters) in ${res.trainTimeMs}ms:`,
+          ...rows,
+        ].join("\n")
+      );
+    }
     case "llm_stats": {
       const st = localThinkingLLM.getStats();
       return respond(
         [
           `Self-LLM Neural Core Diagnostics:`,
+          `- Total Trained Parameters: ${st.totalParameters.toLocaleString()} (Main: ${st.mainParameterCount.toLocaleString()} + 5 Sub-LLMs: ${st.subLlmTotalParameters.toLocaleString()})`,
           `- Vocabulary tokens: ${st.vocabSize.toLocaleString()}`,
-          `- Architecture: ${st.embeddingDim}d embeddings + ${st.hiddenDim}h GELU MLP + exact-vocab sparse classifier`,
+          `- Main Architecture: ${st.embeddingDim}d embeddings + ${st.hiddenDim}h GELU MLP (${st.epochsCompleted} epochs, loss=${st.trainLoss}, acc=${st.validationAccuracy}%)`,
+          `- Sub-LLMs (${st.subLlms.length}): ${st.subLlmDetails.map((s) => `${s.id} (${s.parameterCount.toLocaleString()}p, ${s.validationAccuracy}%)`).join(" | ")}`,
           `- Trained intents: ${st.intentCount.toLocaleString()}`,
           `- Indexed corpus passages: ${st.passageCount.toLocaleString()}`,
           `- Bigram/trigram graph links: ${st.markovEdgesCount.toLocaleString()}`,
@@ -300,19 +350,89 @@ export async function reply(
     }
     case "animation":
       return respond(markLoaded("animation", animation).run(decision.normalizedQuery));
+    case "repo_analyzer": {
+      const repoId = repoAnalyzer.parseRepoIdentifier(text);
+      if (!repoId) {
+        return respond("Valid GitHub repository likhein, jaise: `1mrnewton/cutlass check karke uske jaisa project banao`.");
+      }
+      steps.push(`GitHub API se ${repoId} inspect kar raha hoon`);
+      try {
+        const analysis = await markLoaded("repo_analyzer", repoAnalyzer).analyzeGithubRepo(repoId);
+        const summaryText = repoAnalyzer.formatRepoAnalysisSummary(analysis);
+        const wantsSynthesize =
+          /\b(banao|banado|banake|create|build|generate|make|synthesize|clone|jaisa|jessa|tarah|like|uske|workspace|project|app|scaffold)\b/i.test(
+            text
+          );
+        if (!wantsSynthesize) {
+          return respond(summaryText);
+        }
+
+        const ws = markLoaded("rust_workspace", rustWorkspace).generateMultiCrateWorkspace({
+          repoAnalysis: analysis,
+          description: text,
+          title: reasoning.extracted.appName,
+          functions: reasoning.extracted.functions,
+        });
+        const trainingReport = trainLlmsOnFiles(ws.slug, ws.files, 1);
+        for (const s of ws.thinkingSteps) steps.push(s);
+        steps.push(`Sub-LLMs: ${ws.subLlms.join(" -> ")}`);
+        steps.push(
+          `Auto-Trained: ${trainingReport.trainedSubLlms.map((t) => `${t.id} (+${t.samplesAdded})`).join(", ") || "main-llm"}`
+        );
+        steps.push(`Saved ${ws.files.length} files in workspace/apps/${ws.slug}/`);
+
+        const fileList = ws.files.map((f) => `- workspace/apps/${ws.slug}/${f.relativePath}`).join("\n");
+        const out = [
+          summaryText,
+          "",
+          `Synthesized Multi-Crate Workspace: **${ws.title}** (\`workspace/apps/${ws.slug}/\`)`,
+          `Crates (${ws.crates.length}): ${ws.crates.join(", ")}`,
+          "",
+          formatProjectTrainingSummary(trainingReport),
+          "",
+          `Files created (${ws.files.length}):\n${fileList}`,
+        ].join("\n");
+
+        return respond(
+          out,
+          {
+            slug: ws.slug,
+            title: ws.title,
+            language: ws.language,
+            files: ws.files.map((f) => f.relativePath),
+          },
+          ws.subLlmTrace
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return respond(
+          `GitHub API se \`${repoId}\` analyze nahi ho paya (${msg}).\nAap Files tab ke "+ Add Project" me bhi repo try kar sakte hain ya direct multi-crate prompt de sakte hain (jaise: \`rust desktop video editor workspace with mcp server banao\`).`
+        );
+      }
+    }
     case "apps": {
       const { reply: out, project } = markLoaded("apps", apps).runWithMeta(
         text,
         reasoning.extracted
       );
+      const trainingReport = trainLlmsOnFiles(project.slug, project.files, 1);
       for (const s of project.thinkingSteps) steps.push(s);
+      steps.push(`Sub-LLMs: ${project.subLlms.join(" -> ")}`);
+      steps.push(
+        `Auto-Trained: ${trainingReport.trainedSubLlms.map((t) => `${t.id} (+${t.samplesAdded})`).join(", ") || "main-llm"}`
+      );
       steps.push(`Saved ${project.files.length} files in workspace/apps/${project.slug}/`);
-      return respond(out, {
-        slug: project.slug,
-        title: project.title,
-        language: project.language,
-        files: project.files.map((f) => f.relativePath),
-      });
+      const enrichedOut = `${out}\n\n---\n\n${formatProjectTrainingSummary(trainingReport)}`;
+      return respond(
+        enrichedOut,
+        {
+          slug: project.slug,
+          title: project.title,
+          language: project.language,
+          files: project.files.map((f) => f.relativePath),
+        },
+        project.subLlmTrace
+      );
     }
     case "library": {
       const talk = markLoaded("conversation", conversation);

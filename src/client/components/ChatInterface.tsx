@@ -35,9 +35,9 @@ const LANG_LABELS: Record<string, string> = {
 const STARTER_PROMPTS: Record<InputLangPreset, Array<{ title: string; subtitle: string; query: string }>> = {
   hinglish: [
     {
-      title: "Self-LLM Custom App Builder",
-      subtitle: "Custom package, functions aur fields ke sath",
-      query: "kotlin mein shop app banao jiska package name com.neeraj.shop ho aur isme calculateTax, applyDiscount functions aur name, price fields hone chahiye",
+      title: "Multi-LLM: Kotlin + Rust + XML",
+      subtitle: "Main-LLM handoff across kotlin-llm, rust-llm & xml-llm",
+      query: "kotlin, rust aur xml use karke shop app banao jiska package name com.neeraj.shop ho aur isme calculateTax, applyDiscount functions aur name, price fields hone chahiye",
     },
     {
       title: "Knowledge Lookup",
@@ -405,12 +405,45 @@ export function ChatInterface({
                           </div>
 
                           {thinkingOpen && msg.thinking && msg.thinking.length > 0 && (
-                            <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-[#0F1520] dark:text-slate-300">
+                            <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-[#0F1520] dark:text-slate-300">
                               <div className="space-y-1 font-mono leading-relaxed">
                                 {msg.thinking.map((step, i) => (
                                   <div key={i}>{step}</div>
                                 ))}
                               </div>
+                              {msg.subLlmTrace && msg.subLlmTrace.length > 0 && (
+                                <div className="border-t border-slate-200 pt-2 dark:border-slate-800">
+                                  <div className="mb-1.5 font-semibold text-slate-800 dark:text-slate-200">
+                                    Sub-LLM Orchestration &amp; Context Handoff ({msg.subLlmTrace.length})
+                                  </div>
+                                  <div className="space-y-1.5 font-mono text-[11px]">
+                                    {msg.subLlmTrace.map((tr) => (
+                                      <div
+                                        key={tr.step}
+                                        className="rounded border border-slate-200 bg-white px-2.5 py-1.5 dark:border-slate-800 dark:bg-[#131A26]"
+                                      >
+                                        <div className="font-semibold text-blue-600 dark:text-blue-400">
+                                          [{tr.step}] {tr.from} → {tr.to} · {tr.stage}
+                                        </div>
+                                        {tr.neuralFocus && (
+                                          <div className="text-slate-700 dark:text-slate-200">
+                                            Neural Focus: {tr.neuralFocus}
+                                          </div>
+                                        )}
+                                        <div className="text-slate-600 dark:text-slate-300">
+                                          Input: {tr.inputContract}
+                                        </div>
+                                        <div className="text-slate-600 dark:text-slate-400">
+                                          Output: {tr.outputSummary}
+                                        </div>
+                                        <div className="text-slate-500 dark:text-slate-400">
+                                          Next: {tr.passedToNext}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                               {msg.extractedSpec && (
                                 <div className="border-t border-slate-200 pt-1.5 font-mono text-[11px] text-slate-600 dark:border-slate-800 dark:text-slate-400">
                                   {msg.extractedSpec.packageName && (

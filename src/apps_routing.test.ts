@@ -21,6 +21,7 @@ test("routes natural chat Android app creation and follow-up edits to app_builde
     "java me stopwatch bana do",
     "c++ ndk mein camera app banao",
     "rust jni mein expense tracker android app create kro",
+    "kotlin, rust aur xml use karke shop app banao",
     "xml mein login android app banao",
     "एंड्रॉइड में नोट्स ऐप बनाओ",
     "isme search bar aur room database add kro",
@@ -89,14 +90,14 @@ test("synthesizes feature-aware multi-file projects and supports conversational 
   }
 });
 
-test("intents.json contains 20000+ unique entries and classifies all 6 categories accurately", () => {
+test("intents.json contains 1,000,000+ unique entries and classifies all 6 categories accurately", () => {
   const intentsPath = path.join(ROOT, "data", "intents.json");
   const raw = JSON.parse(fs.readFileSync(intentsPath, "utf-8")) as Record<string, string[]>;
   const seen = new Set<string>();
   let total = 0;
 
   for (const [label, entries] of Object.entries(raw)) {
-    assert.ok(entries.length >= 2000, `Expected >= 2000 intents in ${label}, got ${entries.length}`);
+    assert.ok(entries.length >= 100000, `Expected >= 100000 intents in ${label}, got ${entries.length}`);
     for (const entry of entries) {
       const key = entry.trim().toLowerCase();
       assert.ok(key.length > 0, `Empty intent found in ${label}`);
@@ -106,7 +107,7 @@ test("intents.json contains 20000+ unique entries and classifies all 6 categorie
     }
   }
 
-  assert.ok(total >= 20000, `Expected >= 20000 total intents, got ${total}`);
+  assert.ok(total >= 1000000, `Expected >= 1000000 total intents, got ${total}`);
 
   assert.equal(localRouter.classifyIntent("kotlin coroutines stateflow vs sharedflow").label, "knowledge");
   assert.equal(localRouter.classifyIntent("card flip 3d animation in compose").label, "animation");

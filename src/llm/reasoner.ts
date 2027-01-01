@@ -1,4 +1,6 @@
 import { localNeuralModel, type LocalModelStats, type NeuralPrediction } from "./neural.js";
+import { detectRequiredSubLlms, type SubLlmId } from "./sub_llms.js";
+import { subLlmNeuralHub, type SubLlmStats } from "./sub_neural.js";
 import * as understand from "../skills/understand.js";
 
 export interface ExtractedField {
@@ -39,6 +41,8 @@ export interface ReasoningResult {
   language: "en" | "hinglish" | "hi";
   neural: NeuralPrediction;
   extracted: ExtractedAppSpec;
+  subLlms: SubLlmId[];
+  subLlmPlan: string[];
   critique: string[];
   thoughts: string[];
   plannedTools: PlannedToolCall[];
@@ -271,10 +275,43 @@ export class LocalThinkingLLM {
     return [...this.memoryWindow];
   }
 
-  getStats(): LocalModelStats & { workingMemoryTurns: number } {
+  getStats(): LocalModelStats & {
+    workingMemoryTurns: number;
+    subLlms: SubLlmId[];
+    subLlmTotalParameters: number;
+    totalParameters: number;
+    subLlmDetails: SubLlmStats[];
+  } {
+    const main = localNeuralModel.getStats();
+    const subLlmDetails = subLlmNeuralHub.getAllStats();
+    const subLlmTotalParameters = subLlmNeuralHub.getTotalSubParameters();
     return {
-      ...localNeuralModel.getStats(),
+      ...main,
       workingMemoryTurns: this.memoryWindow.length,
+      subLlms: ["kotlin-llm", "rust-llm", "xml-llm", "java-llm", "cpp-llm"],
+      subLlmTotalParameters,
+      totalParameters: main.mainParameterCount + subLlmTotalParameters,
+      subLlmDetails,
+    };
+  }
+
+  trainAllModels(epochs = 2): {
+    epochs: number;
+    trainTimeMs: number;
+    mainResult: { epochsCompleted: number; trainLoss: number; validationAccuracy: number };
+    subResults: SubLlmStats[];
+    stats: ReturnType<LocalThinkingLLM["getStats"]>;
+  } {
+    const safeEpochs = Math.max(1, Math.min(5, Math.floor(epochs)));
+    const t0 = Date.now();
+    const mainResult = localNeuralModel.trainEpochs(safeEpochs);
+    const subResults = subLlmNeuralHub.trainAll(safeEpochs);
+    return {
+      epochs: safeEpochs,
+      trainTimeMs: Date.now() - t0,
+      mainResult,
+      subResults,
+      stats: this.getStats(),
     };
   }
 
@@ -369,11 +406,11 @@ export class LocalThinkingLLM {
       fields,
     };
 
-    const stats = localNeuralModel.getStats();
+    const stats = this.getStats();
     const critique = this.runSelfCritique(extracted, neural);
 
     const thoughts: string[] = [
-      `1. Perceive: Self-LLM (${stats.vocabSize} tokens, ${stats.embeddingDim}d embed + ${stats.hiddenDim}h GELU MLP, mem=${this.memoryWindow.length}/8) read ${language} prompt.`,
+      `1. Perceive: Self-LLM (${(stats.totalParameters / 1_000_000).toFixed(2)}M params across Main + 5 Sub-LLMs, ${stats.vocabSize} tokens, ${stats.embeddingDim}d+${stats.hiddenDim}h GELU MLP, mem=${this.memoryWindow.length}/8) read ${language} prompt.`,
       `2. Classify: ${neural.label} (${Math.round(neural.score * 100)}% vs ${neural.secondLabel} ${Math.round(neural.secondScore * 100)}%, entropy=${neural.entropy}).`,
     ];
 
@@ -397,26 +434,50 @@ export class LocalThinkingLLM {
     }
 
     const plannedTools: PlannedToolCall[] = [];
+    const subLlmInfo = detectRequiredSubLlms(rawText);
     const hasCustomAppSlots =
       Boolean(packageName) ||
       Boolean(appName) ||
       screens.length > 0 ||
       functions.length > 0 ||
-      fields.length > 0;
+      fields.length > 0 ||
+      subLlmInfo.explicitLanguages.length >= 2;
 
-    if (neural.label === "apps" || hasCustomAppSlots) {
+    const isAppPipeline = neural.label === "apps" || hasCustomAppSlots;
+    const activeSubLlms: SubLlmId[] = isAppPipeline ? subLlmInfo.subLlms : [];
+    const subLlmPlan: string[] = [];
+
+    if (isAppPipeline) {
+      if (activeSubLlms.includes("kotlin-llm") && activeSubLlms.includes("rust-llm") && activeSubLlms.includes("xml-llm")) {
+        subLlmPlan.push(
+          "Main-LLM Plan: Chat detected multi-stack pipeline [kotlin-llm -> rust-llm -> xml-llm].",
+          "Step A: Dispatch kotlin-llm for Android host, ViewModel, and JNI external stubs.",
+          "Step B: Main-LLM filters kotlin-llm output (extracting jniPrefix, external funs, fields) and passes only essential contract to rust-llm.",
+          "Step C: Main-LLM checks rust-llm JNI symbols + kotlin-llm ViewBinding IDs, then sends curated UI/Manifest contract to xml-llm."
+        );
+      } else if (activeSubLlms.length > 1) {
+        subLlmPlan.push(
+          `Main-LLM Plan: Call Sub-LLMs sequentially [${activeSubLlms.join(" -> ")}] with Main-LLM verification between stages.`
+        );
+      } else {
+        subLlmPlan.push(`Main-LLM Plan: Invoke [${activeSubLlms.join(", ")}].`);
+      }
+
       plannedTools.push({
         tool: "android_project_synthesizer",
-        purpose: "Synthesize tailored Android source files and persist to workspace/apps/",
-        args: { packageName, appName, screens, functions, fields },
+        purpose: "Orchestrate Sub-LLMs with Main-LLM handoff and persist files to workspace/apps/",
+        args: { packageName, appName, screens, functions, fields, subLlms: activeSubLlms },
       });
-      thoughts.push("4. Plan: Synthesize tailored Android codebase & persist real files to disk.");
+      thoughts.push(
+        `4. Plan: Orchestrate [${activeSubLlms.join(" -> ")}] -> ${subLlmPlan[0]}`
+      );
     } else if (neural.label === "code_analyzer") {
       plannedTools.push({ tool: "code_analyzer", purpose: "Inspect syntax, errors, and diagnostics", args: {} });
       thoughts.push("4. Plan: Run local static analyzer and error diagnosis.");
     } else if (neural.label === "rust_planner") {
+      subLlmPlan.push("Main-LLM Plan: Invoke rust-llm planner for standalone Rust synthesis.");
       plannedTools.push({ tool: "rust_planner", purpose: "Plan and compile Rust program", args: {} });
-      thoughts.push("4. Plan: Synthesize step-by-step Rust program.");
+      thoughts.push("4. Plan: Synthesize step-by-step Rust program via rust-llm planner.");
     } else {
       plannedTools.push({ tool: "knowledge_retriever", purpose: "Ground answer in multi-head skill corpus", args: {} });
       thoughts.push("4. Plan: Retrieve and synthesize response from local skill corpus.");
@@ -446,6 +507,8 @@ export class LocalThinkingLLM {
       language,
       neural,
       extracted,
+      subLlms: activeSubLlms,
+      subLlmPlan,
       critique,
       thoughts,
       plannedTools,

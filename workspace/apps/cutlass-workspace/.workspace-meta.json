@@ -1,0 +1,30 @@
+{
+  "title": "Cutlass Studio",
+  "kind": "rust-desktop-workspace",
+  "sourceRepo": "1mrnewton/cutlass",
+  "crates": [
+    "crates/cutlass_core",
+    "crates/cutlass_engine",
+    "apps/desktop",
+    "crates/cutlass_mcp",
+    "crates/android_jni"
+  ],
+  "stacks": [
+    "Multi-Crate Rust Cargo Workspace",
+    "Desktop App",
+    "MCP Server",
+    "Android / Kotlin JNI"
+  ],
+  "capabilities": [
+    "video-timeline",
+    "audio-dsp",
+    "mcp-server",
+    "natural-language-agent",
+    "gpu-render",
+    "desktop-shell",
+    "android-companion",
+    "video_editor",
+    "android-jni"
+  ],
+  "generatedAt": "2027-01-01T15:01:15.263Z"
+}

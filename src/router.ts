@@ -1,6 +1,5 @@
-import fs from "node:fs";
 import path from "node:path";
-import { DATA_DIR } from "./paths.js";
+import { DATA_DIR, loadIntentsDataset } from "./paths.js";
 import * as conversation from "./skills/conversation.js";
 import type { Lang } from "./skills/conversation.js";
 import * as examples from "./skills/examples.js";
@@ -14,6 +13,7 @@ import {
   extractCustomScreens,
 } from "./llm/reasoner.js";
 import { localNeuralModel } from "./llm/neural.js";
+import { parseRepoIdentifier } from "./skills/repo_analyzer.js";
 
 export type SkillCategory =
   | "code_analyzer"
@@ -76,12 +76,14 @@ export class LocalSkillRouter {
   private vocabSize = 0;
 
   constructor(intentsPath = path.join(DATA_DIR, "intents.json")) {
-    const data = JSON.parse(fs.readFileSync(intentsPath, "utf-8")) as Record<string, string[]>;
+    const data = loadIntentsDataset(intentsPath);
     const vocabSet = new Set<string>();
+    const maxPerClass = 8000;
     for (const [label, lines] of Object.entries(data)) {
       const counterMap = new Map<string, number>();
-      for (const line of lines) {
-        for (const g of grams(line)) {
+      const step = lines.length > maxPerClass ? Math.floor(lines.length / maxPerClass) : 1;
+      for (let i = 0; i < lines.length; i += step) {
+        for (const g of grams(lines[i])) {
           counterMap.set(g, (counterMap.get(g) ?? 0) + 1);
           vocabSet.add(g);
         }
@@ -317,6 +319,37 @@ export class LocalSkillRouter {
         scores: intent.scores,
       };
     }
+    if (
+      /\b(train|retrain|traning|seekh|learn)\b/.test(low) &&
+      /\b(project|workspace|codebase|cutlass-workspace|files)\b/.test(low) &&
+      !/\b(banao|banado|create|generate|scaffold)\b/.test(low)
+    ) {
+      return {
+        category: "utility",
+        target: "llm_train_project",
+        reason: "Command matched project-aware Sub-LLM self-training",
+        language: lang,
+        normalizedQuery: combinedQuery,
+        isFollowUp: isFollow,
+        confidence: 1,
+        scores: intent.scores,
+      };
+    }
+    if (
+      /^(?:train all llms|train llms|retrain models|sabhi llm ko train kro|5m training)$/i.test(low) ||
+      (/\b(train|retrain|traning)\b/.test(low) && /\b(llms?|5m|models)\b/.test(low))
+    ) {
+      return {
+        category: "utility",
+        target: "llm_train",
+        reason: "Command matched 5M+ parameter multi-LLM training",
+        language: lang,
+        normalizedQuery: combinedQuery,
+        isFollowUp: isFollow,
+        confidence: 1,
+        scores: intent.scores,
+      };
+    }
     if (/^(?:sikho fact|learn|reinforce)\s*:/i.test(text)) {
       return {
         category: "utility",
@@ -329,7 +362,27 @@ export class LocalSkillRouter {
         scores: intent.scores,
       };
     }
-    // Explicit Android app creation / natural chat coding / follow-up edit requests
+    const isSearchOrUtility =
+      low.startsWith("online:") ||
+      low.startsWith("google:") ||
+      low.startsWith("search:") ||
+      low.startsWith("file:") ||
+      low.startsWith("check ");
+    const repoIdentifier = !isSearchOrUtility ? parseRepoIdentifier(text) : null;
+    if (repoIdentifier) {
+      return {
+        category: "app_builder",
+        target: "repo_analyzer",
+        reason: `GitHub Repo Analyzer matched '${repoIdentifier}'`,
+        language: lang,
+        normalizedQuery: combinedQuery,
+        isFollowUp: isFollow,
+        confidence: 1,
+        scores: intent.scores,
+      };
+    }
+
+    // Explicit Android / Multi-Crate Rust app creation / natural chat coding / follow-up edit requests
     const normalizedLow = combinedQuery.toLowerCase();
     const rawNormLow = understand.normalize(text).toLowerCase();
     const hasCustomSpecs =
@@ -338,10 +391,22 @@ export class LocalSkillRouter {
       extractCustomScreens(text).length > 0 ||
       extractCustomFunctions(text).length > 0 ||
       extractCustomFields(text).length > 0;
+    const hasExplicitMultiStack =
+      [
+        /\b(kotlin|kt|compose|jetpack)\b/.test(rawNormLow),
+        /\b(rust|cargo|jni)\b/.test(rawNormLow),
+        /\b(xml|viewbinding|activity_main)\b/.test(rawNormLow),
+        /(?:^|\s)c\+\+(?=$|\s|,|\.)|\b(cpp|ndk|cmake)\b/.test(rawNormLow),
+      ].filter(Boolean).length >= 2;
+    const hasRustDesktopTarget =
+      /\b(rust|cargo)\b/.test(rawNormLow) &&
+      /\b(desktop|workspace|multi-?crate|crates?|mcp|egui|tauri|cutlass)\b/.test(rawNormLow);
     const hasAppNoun =
+      hasExplicitMultiStack ||
+      hasRustDesktopTarget ||
       /\b(app|application|apk|aab|android project)\b/.test(rawNormLow) ||
       (/\b(kotlin|kt|java|xml|compose|jetpack|ndk|jni|rust|c\+\+|cpp)\b/.test(rawNormLow) &&
-        /\b(notes?|todo|calculator|calc|chat|music|player|camera|scanner|qr|expense|budget|weather|fitness|stopwatch|timer|pomodoro|login|auth|quiz|bmi|gst|habit|diary|tracker|vault|game|project|module|shop|store|billing|inventory)\b/.test(
+        /\b(notes?|todo|calculator|calc|chat|music|player|camera|scanner|qr|expense|budget|weather|fitness|stopwatch|timer|pomodoro|login|auth|quiz|bmi|gst|habit|diary|tracker|vault|game|project|module|shop|store|billing|inventory|editor)\b/.test(
           rawNormLow
         ));
     const hasBuildIntent =

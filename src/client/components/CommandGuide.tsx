@@ -68,12 +68,12 @@ const GUIDE_SECTIONS: Array<{
   },
   {
     route: "Utilities & Memory",
-    description: "Built-in calculators, converters, todo lists, session memory, and encoding tools.",
+    description: "Built-in calculators, converters, 5M+ Self-LLM training, diagnostics, and encoding tools.",
     examples: [
+      { label: "Train all 6 LLMs (5M+)", command: "train all llms" },
+      { label: "LLM Diagnostics (5.44M)", command: "llm stats" },
       { label: "Calculator", command: "25*4+10" },
       { label: "Unit converter", command: "5 km to miles" },
-      { label: "Color converter", command: "color #3b82f6" },
-      { label: "Todo add", command: "todo add: Test Rust planner" },
     ],
   },
 ];
