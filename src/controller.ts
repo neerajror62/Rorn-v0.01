@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   formatProjectTrainingSummary,
   trainLlmsOnFiles,
+  trainLlmsOnGithubRepo,
   trainLlmsOnWorkspaceProject,
 } from "./llm/project_trainer.js";
 import { localThinkingLLM, type ExtractedAppSpec } from "./llm/reasoner.js";
@@ -191,6 +192,33 @@ export async function reply(
     ...(createdProject ? { createdProject } : {}),
   });
 
+  const trainGithubRepo = async (repoId: string) => {
+    steps.push(`Bina GitHub login ke public repo ${repoId} scan kar raha hoon`);
+    try {
+      const trained = await trainLlmsOnGithubRepo(repoId, 1);
+      steps.push(
+        `Indexed ${trained.repositoryFileCount} tree paths; scanned ${trained.report.filesScanned} selected files; ${trained.skippedFiles} omitted by limits/privacy filters`
+      );
+      steps.push(
+        `Trained: ${trained.report.trainedSubLlms.map((item) => item.id).join(", ") || "main-llm"}`
+      );
+      return respond(
+        [
+          `One-time public GitHub scan complete (no background polling): ${trained.analysis.repo}`,
+          `License: ${trained.analysis.licenseSpdxId}`,
+          `Revision: ${trained.analysis.treeSha}`,
+          "",
+          repoAnalyzer.formatRepoAnalysisSummary(trained.analysis),
+          "",
+          formatProjectTrainingSummary(trained.report),
+        ].join("\n")
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return respond(`GitHub repo scan/training failed: ${message}`);
+    }
+  };
+
   if (!decision.isFollowUp && decision.category === "knowledge_lookup") {
     topicMemory.topic = decision.normalizedQuery;
   }
@@ -266,9 +294,17 @@ export async function reply(
       return respond(markLoaded("planner", planner).forget());
     case "planner":
       return respond(markLoaded("planner", planner).run(text, steps));
-    case "online":
+    case "online": {
+      if (/^(?:library seekho|learn library)\s*:/i.test(text.trim())) {
+        const repoId = repoAnalyzer.parseRepoIdentifier(text);
+        if (!repoId) {
+          return respond("Public GitHub repo likhein, jaise: `library seekho: 1mrnewton/cutlass`.");
+        }
+        return trainGithubRepo(repoId);
+      }
       steps.push("Online dhoondh raha hoon");
       return respond(await markLoaded("online", online).run(text));
+    }
     case "file_reader":
       return respond(await markLoaded("file_reader", file_reader).run(text));
     case "google_search":
@@ -354,6 +390,9 @@ export async function reply(
       const repoId = repoAnalyzer.parseRepoIdentifier(text);
       if (!repoId) {
         return respond("Valid GitHub repository likhein, jaise: `1mrnewton/cutlass check karke uske jaisa project banao`.");
+      }
+      if (/^(?:library seekho|learn library)\s*:/i.test(text.trim())) {
+        return trainGithubRepo(repoId);
       }
       steps.push(`GitHub API se ${repoId} inspect kar raha hoon`);
       try {

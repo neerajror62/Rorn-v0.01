@@ -13,6 +13,7 @@ run.bat (Python 3.10+ chahiye) ya build_exe.bat se MyModel.exe.
 Chat: google: <sawal> | file: <code file ka path>
 color #3b82f6 | count: text | days 29-12-2026 15-01-2027 | gitignore
 online: <sawal> | library seekho: owner/repo | app mein 'Auto online search' tick karein
+`library seekho: owner/repo` public GitHub repo ko ek baar bina login scan karke supported permissive license hone par workflows, docs aur source se local LLMs train karta hai (max 48 files / 1 MiB). Secret-like files skip hote hain; koi background polling, private-repo access ya code upload nahi hota.
 Seekhi skills data/learned/<bhasha>/ mein; error wala code save nahi hota.
 check kotlin|rust|c++|xml|java|javascript|python|json|jsonl|typescript|tsx: <code>
 Har bhasha ke basics: data/languages/<bhasha>/basics.md

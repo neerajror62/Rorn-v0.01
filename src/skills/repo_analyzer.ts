@@ -11,6 +11,8 @@ export interface RawGithubRepoPayload {
   packageJson?: string;
   settingsGradle?: string;
   readme?: string;
+  licenseSpdxId?: string | null;
+  treeSha?: string;
 }
 
 export interface RepoAnalysis {
@@ -21,6 +23,8 @@ export interface RepoAnalysis {
   defaultBranch: string;
   description: string;
   primaryLanguage: string;
+  licenseSpdxId: string | null;
+  treeSha: string;
   languages: string[];
   stars: number;
   cargoMembers: string[];
@@ -35,6 +39,125 @@ export interface RepoAnalysis {
   capabilities: string[];
   readmeSummary: string;
   recommendedLayout: string[];
+}
+
+export interface GithubRepoTrainingData {
+  analysis: RepoAnalysis;
+  files: Array<{ relativePath: string; content: string }>;
+  repositoryFileCount: number;
+  skippedFiles: number;
+  licenseSpdxId: string;
+  revision: string;
+}
+
+const PERMISSIVE_LICENSES = new Set([
+  "0BSD",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "CC0-1.0",
+  "ISC",
+  "MIT",
+  "Unlicense",
+]);
+const MAX_TRAINING_FILES = 48;
+const MAX_TRAINING_FILE_BYTES = 48 * 1024;
+const MAX_TRAINING_TOTAL_BYTES = 1024 * 1024;
+const SENSITIVE_PATH =
+  /(?:^|\/)(?:\.env(?:\.[^/]*)?|[^/]*(?:secret|credential|private[-_]?key)[^/]*|id_rsa|id_ed25519)$/i;
+const SENSITIVE_CONTENT =
+  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|(?:gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{30,})|(?:api[_-]?key|client[_-]?secret|password|access[_-]?token)\s*[:=]\s*["'][^"'\r\n]{8,}/i;
+
+export function isPermissivelyLicensed(spdxId: string | null | undefined): boolean {
+  return spdxId !== null && spdxId !== undefined && PERMISSIVE_LICENSES.has(spdxId);
+}
+
+export function selectGithubTrainingPaths(
+  files: Array<{ path: string; size?: number }>,
+  primaryLanguage = ""
+): string[] {
+  const candidates = files
+    .filter(({ path: filePath, size }) => {
+      const normalized = filePath.replaceAll("\\", "/");
+      if (
+        !normalized ||
+        normalized.startsWith("/") ||
+        normalized.split("/").some((part) =>
+          ["..", ".git", "node_modules", "target", "vendor", "dist", "build", "generated"].includes(
+            part.toLowerCase()
+          )
+        ) ||
+        SENSITIVE_PATH.test(normalized) ||
+        (size !== undefined && size > MAX_TRAINING_FILE_BYTES)
+      ) {
+        return false;
+      }
+      const basename = normalized.split("/").at(-1) ?? "";
+      return (
+        /^(?:license|copying|notice)(?:[-.].*)?$/i.test(basename) ||
+        /\.(?:rs|kt|kts|java|cpp|cc|cxx|h|hpp|xml|md|toml|json|ya?ml|gradle|properties|ts|tsx|js|jsx|py|sh|swift)$/i.test(
+          normalized
+        )
+      );
+    })
+    .sort((a, b) => a.path.localeCompare(b.path));
+
+  const workflows = candidates.filter(({ path: filePath }) => /^\.github\/workflows\//i.test(filePath));
+  const essentialFiles = candidates.filter(({ path: filePath }) =>
+    /^(?:readme(?:\.[^/]*)?|license(?:[-.][^/]*)?|copying(?:[-.][^/]*)?|notice(?:[-.][^/]*)?|Cargo\.toml|package\.json|settings\.gradle(?:\.kts)?|CMakeLists\.txt)$/i.test(
+      filePath
+    )
+  );
+  const selected = [...workflows.slice(0, 8), ...essentialFiles].slice(0, MAX_TRAINING_FILES);
+  const selectedPaths = new Set(selected.map(({ path: filePath }) => filePath));
+  const groups = new Map<string, typeof candidates>();
+  for (const candidate of candidates) {
+    if (selectedPaths.has(candidate.path)) continue;
+    const filePath = candidate.path.toLowerCase();
+    const group = filePath.endsWith(".rs") || filePath.endsWith("/cargo.toml")
+      ? "rust"
+      : filePath.endsWith(".kt") || filePath.endsWith(".kts")
+        ? "kotlin"
+        : filePath.endsWith(".xml")
+          ? "xml"
+          : filePath.endsWith(".java") || filePath.endsWith(".gradle")
+            ? "java"
+            : /\.(?:cpp|cc|cxx|h|hpp)$/.test(filePath)
+              ? "cpp"
+              : "other";
+    const groupFiles = groups.get(group) ?? [];
+    groupFiles.push(candidate);
+    groups.set(group, groupFiles);
+  }
+
+  const groupOrder = ["rust", "kotlin", "xml", "java", "cpp", "other"];
+  const primaryGroup = primaryLanguage.toLowerCase().includes("rust")
+    ? "rust"
+    : primaryLanguage.toLowerCase().includes("kotlin")
+      ? "kotlin"
+      : primaryLanguage.toLowerCase().includes("xml")
+        ? "xml"
+        : primaryLanguage.toLowerCase().includes("java")
+          ? "java"
+          : primaryLanguage.toLowerCase().includes("c++")
+            ? "cpp"
+            : "other";
+  const primaryIndex = groupOrder.indexOf(primaryGroup);
+  const orderedGroups = [
+    ...groupOrder.slice(primaryIndex),
+    ...groupOrder.slice(0, primaryIndex),
+  ].filter((group) => groups.has(group));
+  for (let index = 0; selected.length < MAX_TRAINING_FILES && orderedGroups.length > 0; index++) {
+    const group = orderedGroups[index % Math.max(1, orderedGroups.length)];
+    const groupFiles = groups.get(group);
+    const candidate = groupFiles?.shift();
+    if (candidate) {
+      selected.push(candidate);
+    } else if (orderedGroups.every((key) => (groups.get(key)?.length ?? 0) === 0)) {
+      break;
+    }
+  }
+  return selected.map(({ path: filePath }) => filePath);
 }
 
 const NON_REPO_SLASH_PAIRS = new Set([
@@ -331,6 +454,8 @@ export function buildRepoAnalysisFromRaw(raw: RawGithubRepoPayload): RepoAnalysi
     defaultBranch: raw.defaultBranch,
     description: raw.description,
     primaryLanguage: raw.primaryLanguage || languages[0] || "Unknown",
+    licenseSpdxId: raw.licenseSpdxId ?? null,
+    treeSha: raw.treeSha ?? "",
     languages,
     stars: raw.stars,
     cargoMembers,
@@ -348,12 +473,12 @@ export function buildRepoAnalysisFromRaw(raw: RawGithubRepoPayload): RepoAnalysi
   };
 }
 
-async function fetchGithubJson<T>(url: string): Promise<T> {
+async function fetchGithubJson<T>(url: string, useToken = true): Promise<T> {
   const headers: Record<string, string> = {
     "User-Agent": "MyModel-RepoAnalyzer/1.0",
     Accept: "application/vnd.github+json",
   };
-  if (process.env.GITHUB_TOKEN) {
+  if (useToken && process.env.GITHUB_TOKEN) {
     headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
   }
   const resp = await fetch(url, {
@@ -377,21 +502,27 @@ async function fetchGithubRawFile(owner: string, repo: string, branch: string, f
     .split("/")
     .map((part) => encodeURIComponent(part))
     .join("/");
-  const url = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${safePath}`;
-  try {
-    const resp = await fetch(url, {
-      headers: { "User-Agent": "MyModel-RepoAnalyzer/1.0" },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!resp.ok) return undefined;
-    const text = await resp.text();
-    return text.slice(0, 48000);
-  } catch {
-    return undefined;
+  const safeBranch = branch.split("/").map(encodeURIComponent).join("/");
+  const url = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${safeBranch}/${safePath}`;
+  const resp = await fetch(url, {
+    headers: { "User-Agent": "MyModel-RepoAnalyzer/1.0" },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (resp.status === 404) return undefined;
+  if (!resp.ok) {
+    throw new Error(`GitHub source fetch returned HTTP ${resp.status} for ${filePath}`);
   }
+  const text = await resp.text();
+  return text.slice(0, 48000);
 }
 
-export async function analyzeGithubRepo(repoInput: string): Promise<RepoAnalysis> {
+interface GithubRepoSnapshot {
+  analysis: RepoAnalysis;
+  treeItems: Array<{ path: string; size?: number }>;
+  treeTruncated: boolean;
+}
+
+async function fetchGithubRepoSnapshot(repoInput: string, useToken: boolean): Promise<GithubRepoSnapshot> {
   const parsed = parseRepoIdentifier(repoInput);
   if (!parsed) {
     throw new Error("Invalid GitHub repository format. Use owner/repo or https://github.com/owner/repo");
@@ -406,10 +537,12 @@ export async function analyzeGithubRepo(repoInput: string): Promise<RepoAnalysis
     stargazers_count?: number;
     html_url?: string;
     owner?: { login?: string };
+    license?: { spdx_id?: string | null } | null;
   }
 
   const meta = await fetchGithubJson<RepoMetaResponse>(
-    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+    useToken
   );
 
   const canonicalOwner = meta.owner?.login ?? owner;
@@ -417,21 +550,19 @@ export async function analyzeGithubRepo(repoInput: string): Promise<RepoAnalysis
   const defaultBranch = meta.default_branch ?? "main";
 
   interface TreeResponse {
-    tree?: Array<{ path?: string; type?: string }>;
+    sha?: string;
+    truncated?: boolean;
+    tree?: Array<{ path?: string; type?: string; size?: number }>;
   }
 
-  let treePaths: string[] = [];
-  try {
-    const treeData = await fetchGithubJson<TreeResponse>(
-      `https://api.github.com/repos/${encodeURIComponent(canonicalOwner)}/${encodeURIComponent(canonicalName)}/git/trees/${encodeURIComponent(defaultBranch)}?recursive=1`
-    );
-    treePaths = (treeData.tree ?? [])
-      .filter((item) => item.type === "blob" && typeof item.path === "string")
-      .map((item) => item.path as string)
-      .slice(0, 800);
-  } catch {
-    treePaths = [];
-  }
+  const treeData = await fetchGithubJson<TreeResponse>(
+    `https://api.github.com/repos/${encodeURIComponent(canonicalOwner)}/${encodeURIComponent(canonicalName)}/git/trees/${encodeURIComponent(defaultBranch)}?recursive=1`,
+    useToken
+  );
+  const treeItems = (treeData.tree ?? [])
+    .filter((item): item is { path: string; size?: number; type?: string } => item.type === "blob" && typeof item.path === "string")
+    .map(({ path: filePath, size }) => ({ path: filePath, size }));
+  const treePaths = treeItems.map((item) => item.path).slice(0, 800);
 
   const treeSet = new Set(treePaths);
   const pickReadme = treePaths.find((p) => /^readme\.md$/i.test(p)) ?? "README.md";
@@ -453,20 +584,124 @@ export async function analyzeGithubRepo(repoInput: string): Promise<RepoAnalysis
       : Promise.resolve(undefined),
   ]);
 
-  return buildRepoAnalysisFromRaw({
-    owner: canonicalOwner,
-    name: canonicalName,
-    description: meta.description ?? "",
-    defaultBranch,
-    primaryLanguage: meta.language ?? "",
-    stars: meta.stargazers_count ?? 0,
-    url: meta.html_url ?? `https://github.com/${canonicalOwner}/${canonicalName}`,
-    treePaths,
-    cargoToml,
-    packageJson,
-    settingsGradle,
-    readme,
+  return {
+    analysis: buildRepoAnalysisFromRaw({
+      owner: canonicalOwner,
+      name: canonicalName,
+      description: meta.description ?? "",
+      defaultBranch,
+      primaryLanguage: meta.language ?? "",
+      stars: meta.stargazers_count ?? 0,
+      url: meta.html_url ?? `https://github.com/${canonicalOwner}/${canonicalName}`,
+      treePaths,
+      cargoToml,
+      packageJson,
+      settingsGradle,
+      readme,
+      licenseSpdxId: meta.license?.spdx_id ?? null,
+      treeSha: treeData.sha ?? "",
+    }),
+    treeItems,
+    treeTruncated: treeData.truncated ?? false,
+  };
+}
+
+export async function analyzeGithubRepo(repoInput: string): Promise<RepoAnalysis> {
+  return (await fetchGithubRepoSnapshot(repoInput, true)).analysis;
+}
+
+async function fetchGithubTrainingFile(
+  owner: string,
+  repo: string,
+  branch: string,
+  filePath: string,
+  expectedSize: number
+): Promise<string | undefined> {
+  const safePath = filePath.split("/").map(encodeURIComponent).join("/");
+  const safeBranch = branch.split("/").map(encodeURIComponent).join("/");
+  const url = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${safeBranch}/${safePath}`;
+  const resp = await fetch(url, {
+    headers: { "User-Agent": "MyModel-RepoTrainer/1.0" },
+    signal: AbortSignal.timeout(8000),
   });
+  if (resp.status === 404) return undefined;
+  if (!resp.ok) {
+    throw new Error(`GitHub source fetch failed for ${filePath} (HTTP ${resp.status})`);
+  }
+  const content = await resp.text();
+  const actualSize = Buffer.byteLength(content, "utf8");
+  if (
+    expectedSize > MAX_TRAINING_FILE_BYTES ||
+    actualSize > MAX_TRAINING_FILE_BYTES ||
+    content.includes("\0") ||
+    SENSITIVE_CONTENT.test(content)
+  ) {
+    return undefined;
+  }
+  return content;
+}
+
+export async function fetchGithubRepoTrainingData(repoInput: string): Promise<GithubRepoTrainingData> {
+  const snapshot = await fetchGithubRepoSnapshot(repoInput, false);
+  const { analysis, treeItems } = snapshot;
+  const licenseSpdxId = analysis.licenseSpdxId;
+  if (typeof licenseSpdxId !== "string" || !isPermissivelyLicensed(licenseSpdxId)) {
+    throw new Error(
+      `Repo license "${analysis.licenseSpdxId ?? "not declared"}" is not on the permissive-license allowlist; training skipped`
+    );
+  }
+  if (snapshot.treeTruncated) {
+    throw new Error("GitHub repository tree is truncated; refusing partial training scan");
+  }
+  if (!analysis.treeSha) {
+    throw new Error("GitHub did not provide a tree revision; training skipped");
+  }
+
+  const paths = selectGithubTrainingPaths(treeItems, analysis.primaryLanguage);
+  const files: GithubRepoTrainingData["files"] = [];
+  let totalBytes = 0;
+  let skippedFiles = treeItems.length - paths.length;
+  for (let i = 0; i < paths.length; i += 4) {
+    const batch = paths.slice(i, i + 4);
+    const contents = await Promise.all(
+      batch.map(async (filePath) => {
+        const entry = treeItems.find((item) => item.path === filePath);
+        if (!entry || entry.size === undefined) return undefined;
+        return fetchGithubTrainingFile(
+          analysis.owner,
+          analysis.name,
+          analysis.defaultBranch,
+          filePath,
+          entry.size
+        );
+      })
+    );
+    for (let j = 0; j < batch.length; j++) {
+      const content = contents[j];
+      if (content === undefined) {
+        skippedFiles++;
+        continue;
+      }
+      const size = Buffer.byteLength(content, "utf8");
+      if (totalBytes + size > MAX_TRAINING_TOTAL_BYTES) {
+        skippedFiles++;
+        continue;
+      }
+      totalBytes += size;
+      files.push({ relativePath: batch[j], content });
+    }
+  }
+  if (files.length === 0) {
+    throw new Error("No safe, size-limited source/docs files were available to train on");
+  }
+  return {
+    analysis,
+    files,
+    repositoryFileCount: treeItems.length,
+    skippedFiles,
+    licenseSpdxId,
+    revision: analysis.treeSha,
+  };
 }
 
 export function formatRepoAnalysisSummary(analysis: RepoAnalysis): string {
@@ -477,6 +712,7 @@ export function formatRepoAnalysisSummary(analysis: RepoAnalysis): string {
   if (analysis.description) {
     lines.push(`Description: ${analysis.description}`);
   }
+  lines.push(`License: ${analysis.licenseSpdxId ?? "not declared"}`);
   lines.push(`Primary Stack: ${analysis.stacks.join(", ") || analysis.primaryLanguage}`);
   lines.push(`Languages: ${analysis.languages.join(", ") || analysis.primaryLanguage}`);
   if (analysis.cargoMembers.length > 0) {

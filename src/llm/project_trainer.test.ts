@@ -41,6 +41,10 @@ test("classifyFileToSubLlm maps code extensions accurately to specialized Sub-LL
     lang: "Docs/Config",
     targetLlm: "main-llm",
   });
+  assert.deepEqual(classifyFileToSubLlm(".github/workflows/ci.yml"), {
+    lang: "Docs/Config",
+    targetLlm: "main-llm",
+  });
 });
 
 test("extractCodeChunksForTraining produces dense code blocks for neural ingestion", () => {

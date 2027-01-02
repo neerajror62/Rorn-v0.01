@@ -7,7 +7,26 @@ const MERGES_PATH = path.join(DATA_DIR, "tokenizer", "merges.txt");
 const TOKENIZER_PATH = path.join(DATA_DIR, "tokenizer", "tokenizer.json");
 const BYTE_ENCODER = createByteEncoder();
 const TEXT_ENCODER = new TextEncoder();
-const PRETOKENIZER = /'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+/gu;
+const GPT2_PRETOKENIZER = /'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+/gu;
+
+interface TokenizerJson {
+  model?: { type?: unknown; vocab?: unknown; merges?: unknown };
+  added_tokens?: unknown;
+  pre_tokenizer?: unknown;
+}
+
+interface AddedToken {
+  content?: unknown;
+  id?: unknown;
+}
+
+interface PreTokenizerComponent {
+  type?: unknown;
+  behavior?: unknown;
+  invert?: unknown;
+  pattern?: unknown;
+  use_regex?: unknown;
+}
 
 function createByteEncoder(): Map<number, string> {
   const bytes: number[] = [];
@@ -32,18 +51,25 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function loadTokenizerJson(): TokenizerJson | null {
+  if (!fs.existsSync(TOKENIZER_PATH)) return null;
+  const tokenizer: unknown = JSON.parse(fs.readFileSync(TOKENIZER_PATH, "utf-8"));
+  if (!tokenizer || typeof tokenizer !== "object" || Array.isArray(tokenizer)) {
+    throw new Error(`Invalid tokenizer configuration at ${TOKENIZER_PATH}`);
+  }
+  return tokenizer as TokenizerJson;
+}
+
+const TOKENIZER_JSON = loadTokenizerJson();
+
 function loadVocabulary(): Map<string, number> {
   let parsed: unknown;
-  let sourcePath = VOCAB_PATH;
-  if (fs.existsSync(TOKENIZER_PATH)) {
-    const tokenizer = JSON.parse(fs.readFileSync(TOKENIZER_PATH, "utf-8")) as {
-      model?: { type?: string; vocab?: unknown };
-    };
-    if (tokenizer.model?.type !== "BPE") {
+  const sourcePath = TOKENIZER_JSON ? TOKENIZER_PATH : VOCAB_PATH;
+  if (TOKENIZER_JSON) {
+    if (TOKENIZER_JSON.model?.type !== "BPE") {
       throw new Error(`Unsupported tokenizer model type in ${TOKENIZER_PATH}`);
     }
-    parsed = tokenizer.model.vocab;
-    sourcePath = TOKENIZER_PATH;
+    parsed = TOKENIZER_JSON.model.vocab;
   } else {
     parsed = JSON.parse(fs.readFileSync(VOCAB_PATH, "utf-8"));
   }
@@ -55,7 +81,7 @@ function loadVocabulary(): Map<string, number> {
   const usedIds = new Set<number>();
   for (const [token, rawId] of Object.entries(parsed)) {
     if (typeof rawId !== "number" || !Number.isInteger(rawId) || rawId < 0 || usedIds.has(rawId)) {
-      throw new Error(`Invalid or duplicate token ID in ${VOCAB_PATH}`);
+      throw new Error(`Invalid or duplicate token ID in ${sourcePath}`);
     }
     vocabulary.set(token, rawId);
     usedIds.add(rawId);
@@ -67,55 +93,167 @@ function loadVocabulary(): Map<string, number> {
     maximumId = Math.max(maximumId, id);
   }
   if (vocabulary.size === 0 || minimumId !== 0 || maximumId !== usedIds.size - 1) {
-    throw new Error(`BPE vocabulary IDs must be contiguous in ${VOCAB_PATH}`);
+    throw new Error(`BPE vocabulary IDs must be contiguous in ${sourcePath}`);
   }
 
   return vocabulary;
 }
 
 const VOCABULARY = loadVocabulary();
-const SPECIAL_TOKENS = Array.from(VOCABULARY.keys())
-  .filter((token) => token.startsWith("<") && token.endsWith(">"))
+function loadAddedTokens(): Map<string, number> {
+  const tokens = new Map<string, number>();
+  for (const [token, id] of VOCABULARY) {
+    if (token.startsWith("<") && token.endsWith(">")) tokens.set(token, id);
+  }
+
+  if (TOKENIZER_JSON?.added_tokens !== undefined) {
+    if (!Array.isArray(TOKENIZER_JSON.added_tokens)) {
+      throw new Error(`Invalid added tokens in ${TOKENIZER_PATH}`);
+    }
+    for (const rawEntry of TOKENIZER_JSON.added_tokens) {
+      if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) {
+        throw new Error(`Invalid added token in ${TOKENIZER_PATH}`);
+      }
+      const entry = rawEntry as AddedToken;
+      if (
+        typeof entry.content !== "string" ||
+        typeof entry.id !== "number" ||
+        !Number.isInteger(entry.id) ||
+        entry.id < 0
+      ) {
+        throw new Error(`Invalid added token in ${TOKENIZER_PATH}`);
+      }
+      const existingId = tokens.get(entry.content);
+      if (existingId !== undefined && existingId !== entry.id) {
+        throw new Error(`Conflicting added token ID for ${entry.content} in ${TOKENIZER_PATH}`);
+      }
+      tokens.set(entry.content, entry.id);
+    }
+  }
+  return tokens;
+}
+
+const ADDED_TOKENS = loadAddedTokens();
+const ADDED_TOKEN_IDS = Array.from(ADDED_TOKENS.keys())
   .sort((a, b) => b.length - a.length);
-const SPECIAL_TOKEN_PATTERN =
-  SPECIAL_TOKENS.length > 0
-    ? new RegExp(`(${SPECIAL_TOKENS.map(escapeRegExp).join("|")})`, "g")
+const ADDED_TOKEN_PATTERN =
+  ADDED_TOKEN_IDS.length > 0
+    ? new RegExp(`(${ADDED_TOKEN_IDS.map(escapeRegExp).join("|")})`, "gu")
     : null;
 
+function loadPreTokenizerSplits(): RegExp[] | null {
+  if (!TOKENIZER_JSON) return null;
+  const preTokenizer = TOKENIZER_JSON.pre_tokenizer;
+  if (
+    !preTokenizer ||
+    typeof preTokenizer !== "object" ||
+    Array.isArray(preTokenizer)
+  ) {
+    throw new Error(`Unsupported pre-tokenizer configuration in ${TOKENIZER_PATH}`);
+  }
+  const sequence = preTokenizer as { type?: unknown; pretokenizers?: unknown };
+  if (sequence.type !== "Sequence" || !Array.isArray(sequence.pretokenizers)) {
+    throw new Error(`Unsupported pre-tokenizer configuration in ${TOKENIZER_PATH}`);
+  }
+
+  const splits: RegExp[] = [];
+  for (const rawItem of sequence.pretokenizers) {
+    if (!rawItem || typeof rawItem !== "object") {
+      throw new Error(`Invalid pre-tokenizer configuration in ${TOKENIZER_PATH}`);
+    }
+    const item = rawItem as PreTokenizerComponent;
+    if (item.type === "Split") {
+      const pattern = item.pattern as { Regex?: unknown } | null;
+      if (
+        item.behavior !== "Isolated" ||
+        item.invert !== false ||
+        !pattern ||
+        typeof pattern !== "object" ||
+        typeof pattern.Regex !== "string"
+      ) {
+        throw new Error(`Unsupported split pre-tokenizer in ${TOKENIZER_PATH}`);
+      }
+      try {
+        splits.push(new RegExp(pattern.Regex, "gu"));
+      } catch (error) {
+        throw new Error(`Invalid split regex in ${TOKENIZER_PATH}`, { cause: error });
+      }
+    } else if (item.type !== "ByteLevel" || item.use_regex !== false) {
+      throw new Error(`Unsupported pre-tokenizer component in ${TOKENIZER_PATH}`);
+    }
+  }
+  return splits;
+}
+
+const TOKENIZER_SPLITS = loadPreTokenizerSplits();
+
+function splitIsolated(text: string, pattern: RegExp): string[] {
+  const parts: string[] = [];
+  let previousEnd = 0;
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index;
+    if (start === undefined) continue;
+    if (start > previousEnd) parts.push(text.slice(previousEnd, start));
+    if (match[0]) {
+      parts.push(match[0]);
+      previousEnd = start + match[0].length;
+    }
+  }
+  if (previousEnd < text.length) parts.push(text.slice(previousEnd));
+  return parts;
+}
+
+function pretokenize(text: string): string[] {
+  if (TOKENIZER_SPLITS) {
+    return TOKENIZER_SPLITS.reduce(
+      (parts, pattern) => parts.flatMap((part) => splitIsolated(part, pattern)),
+      [text],
+    );
+  }
+  return Array.from(text.matchAll(new RegExp(GPT2_PRETOKENIZER.source, "gu")), (match) => match[0]);
+}
+
 function loadMergeRanks(): Map<string, number> {
-  let lines: string[];
+  let merges: unknown;
   let sourcePath = MERGES_PATH;
-  if (fs.existsSync(TOKENIZER_PATH)) {
-    const tokenizer = JSON.parse(fs.readFileSync(TOKENIZER_PATH, "utf-8")) as {
-      model?: { merges?: unknown };
-    };
-    if (!Array.isArray(tokenizer.model?.merges)) {
+  if (TOKENIZER_JSON) {
+    merges = TOKENIZER_JSON.model?.merges;
+    if (!Array.isArray(merges)) {
       throw new Error(`Invalid BPE merges in ${TOKENIZER_PATH}`);
     }
-    lines = tokenizer.model.merges.filter((line): line is string => typeof line === "string");
     sourcePath = TOKENIZER_PATH;
   } else {
-    lines = fs.readFileSync(MERGES_PATH, "utf-8").split(/\r?\n/);
+    const lines = fs.readFileSync(MERGES_PATH, "utf-8").split(/\r?\n/);
     if (lines[0] !== "#version: 0.2") {
       throw new Error(`Unsupported BPE merge format in ${MERGES_PATH}`);
     }
-    lines = lines.slice(1);
+    merges = lines.slice(1);
   }
 
   const ranks = new Map<string, number>();
-  for (const [index, line] of lines.entries()) {
-    if (!line) continue;
-    const pair = line.trim().split(/\s+/);
+  for (const [index, entry] of (merges as unknown[]).entries()) {
+    let pair: unknown[];
+    if (typeof entry === "string") {
+      if (!entry) continue;
+      pair = entry.trim().split(/\s+/);
+    } else if (Array.isArray(entry)) {
+      pair = entry;
+    } else {
+      throw new Error(`Malformed BPE merge on line ${index + 2} of ${sourcePath}`);
+    }
     if (pair.length !== 2 || !pair[0] || !pair[1]) {
       throw new Error(`Malformed BPE merge on line ${index + 2} of ${sourcePath}`);
     }
     const [left, right] = pair;
+    if (typeof left !== "string" || typeof right !== "string") {
+      throw new Error(`Malformed BPE merge on line ${index + 2} of ${sourcePath}`);
+    }
     if (!VOCABULARY.has(left + right)) {
       throw new Error(`BPE merge result is missing from the vocabulary on line ${index + 2} of ${sourcePath}`);
     }
     const key = `${left}\u0000${right}`;
     if (ranks.has(key)) {
-      throw new Error(`Duplicate BPE merge on line ${index + 2} of ${MERGES_PATH}`);
+      throw new Error(`Duplicate BPE merge on line ${index + 2} of ${sourcePath}`);
     }
     ranks.set(key, ranks.size);
   }
@@ -165,20 +303,17 @@ function encodePiece(piece: string, output: number[]): void {
 
 export function encodeBpe(text: string): number[] {
   const output: number[] = [];
-  const pieces = SPECIAL_TOKEN_PATTERN ? text.split(SPECIAL_TOKEN_PATTERN) : [text];
+  const pieces = ADDED_TOKEN_PATTERN ? text.split(ADDED_TOKEN_PATTERN) : [text];
 
   for (const piece of pieces) {
     if (!piece) continue;
-    const specialId = VOCABULARY.get(piece);
-    if (specialId !== undefined && SPECIAL_TOKENS.includes(piece)) {
-      output.push(specialId);
+    const addedTokenId = ADDED_TOKENS.get(piece);
+    if (addedTokenId !== undefined) {
+      output.push(addedTokenId);
       continue;
     }
 
-    const pretokenizer = new RegExp(PRETOKENIZER.source, "gu");
-    for (const match of piece.matchAll(pretokenizer)) {
-      encodePiece(match[0], output);
-    }
+    for (const pretokenizedPiece of pretokenize(piece)) encodePiece(pretokenizedPiece, output);
   }
   return output;
 }

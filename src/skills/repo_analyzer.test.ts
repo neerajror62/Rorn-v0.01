@@ -3,7 +3,13 @@ import test from "node:test";
 import { buildFileTree, collectInitialExpandedFolders, detectEditorLanguage } from "../client/utils/fileTree.js";
 import { localRouter } from "../router.js";
 import { deleteGeneratedProject, listGeneratedProjects, readGeneratedFile, writeGeneratedFile } from "./apps.js";
-import { buildRepoAnalysisFromRaw, parseCargoTomlWorkspace, parseRepoIdentifier } from "./repo_analyzer.js";
+import {
+  buildRepoAnalysisFromRaw,
+  isPermissivelyLicensed,
+  parseCargoTomlWorkspace,
+  parseRepoIdentifier,
+  selectGithubTrainingPaths,
+} from "./repo_analyzer.js";
 import { generateMultiCrateWorkspace } from "./rust_workspace.js";
 import { createWorkspaceEntry } from "./workspace_files.js";
 
@@ -19,6 +25,45 @@ test("parseRepoIdentifier extracts valid owner/repo strings and ignores non-repo
   );
   assert.equal(parseRepoIdentifier("kotlin/xml aur rust/cpp app banao"), null);
   assert.equal(parseRepoIdentifier("dark/light mode toggle"), null);
+});
+
+test("GitHub training only accepts permissive licenses and bounded safe workflow/source files", () => {
+  assert.equal(isPermissivelyLicensed("MIT"), true);
+  assert.equal(isPermissivelyLicensed("Apache-2.0"), true);
+  assert.equal(isPermissivelyLicensed("GPL-3.0-only"), false);
+  assert.equal(isPermissivelyLicensed(null), false);
+
+  assert.deepEqual(
+    selectGithubTrainingPaths([
+      { path: "src/lib.rs", size: 1200 },
+      { path: ".github/workflows/ci.yml", size: 500 },
+      { path: "README.md", size: 300 },
+      { path: "LICENSE", size: 800 },
+      { path: "target/generated.rs", size: 200 },
+      { path: ".env", size: 20 },
+      { path: "node_modules/pkg/index.js", size: 100 },
+      { path: "src/large.rs", size: 50 * 1024 },
+    ]),
+    [".github/workflows/ci.yml", "LICENSE", "README.md", "src/lib.rs"]
+  );
+});
+
+test("GitHub training selection balances source files across languages and keeps workflow files", () => {
+  const files = [
+    { path: ".github/workflows/ci.yml", size: 200 },
+    { path: "README.md", size: 300 },
+    { path: "Cargo.toml", size: 400 },
+    ...Array.from({ length: 20 }, (_, i) => ({ path: `crates/core/src/module${i}.rs`, size: 500 })),
+    ...Array.from({ length: 20 }, (_, i) => ({ path: `android/src/Screen${i}.kt`, size: 500 })),
+    ...Array.from({ length: 20 }, (_, i) => ({ path: `android/res/layout/view${i}.xml`, size: 500 })),
+  ];
+  const selected = selectGithubTrainingPaths(files, "Rust");
+
+  assert.equal(selected.length, 48);
+  assert.ok(selected.includes(".github/workflows/ci.yml"));
+  assert.ok(selected.filter((file) => file.endsWith(".rs")).length >= 10);
+  assert.ok(selected.filter((file) => file.endsWith(".kt")).length >= 10);
+  assert.ok(selected.filter((file) => file.endsWith(".xml")).length >= 10);
 });
 
 test("buildRepoAnalysisFromRaw extracts Cargo workspace crates, dependencies, and capabilities", () => {
@@ -139,6 +184,9 @@ test("localRouter routes GitHub repo analyzer and multi-crate Rust desktop reque
   const r1 = localRouter.route("1mrnewton/cutlass check karke uske jaisa project banao");
   assert.equal(r1.category, "app_builder");
   assert.equal(r1.target, "repo_analyzer");
+
+  const learn = localRouter.route("library seekho: 1mrnewton/cutlass");
+  assert.equal(learn.target, "repo_analyzer");
 
   const r2 = localRouter.route("rust desktop video editor workspace with mcp server banao");
   assert.equal(r2.category, "app_builder");

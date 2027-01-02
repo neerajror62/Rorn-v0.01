@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT } from "../paths.js";
+import { fetchGithubRepoTrainingData, type RepoAnalysis } from "../skills/repo_analyzer.js";
 import { localNeuralModel } from "./neural.js";
 import { localThinkingLLM } from "./reasoner.js";
 import type { SubLlmId } from "./sub_llms.js";
@@ -42,6 +43,12 @@ export interface ProjectTrainingReport {
   durationMs: number;
 }
 
+export interface TrainingSourceAttribution {
+  repositoryUrl: string;
+  licenseSpdxId: string;
+  revision: string;
+}
+
 export function classifyFileToSubLlm(relPath: string): { lang: string; targetLlm: TrainingTargetId } | null {
   const normalized = relPath.replaceAll("\\", "/").toLowerCase();
   const base = path.basename(normalized);
@@ -68,7 +75,22 @@ export function classifyFileToSubLlm(relPath: string): { lang: string; targetLlm
   ) {
     return { lang: "C++", targetLlm: "cpp-llm" };
   }
-  if (normalized.endsWith(".md") || normalized.endsWith(".json") || normalized.endsWith(".ts") || normalized.endsWith(".tsx")) {
+  if (
+    /^(?:license|copying|notice)(?:[-.].*)?$/i.test(base) ||
+    normalized.endsWith(".md") ||
+    normalized.endsWith(".json") ||
+    normalized.endsWith(".ts") ||
+    normalized.endsWith(".tsx") ||
+    normalized.endsWith(".js") ||
+    normalized.endsWith(".jsx") ||
+    normalized.endsWith(".py") ||
+    normalized.endsWith(".sh") ||
+    normalized.endsWith(".yaml") ||
+    normalized.endsWith(".yml") ||
+    normalized.endsWith(".toml") ||
+    normalized.endsWith(".properties") ||
+    normalized.endsWith(".swift")
+  ) {
     return { lang: "Docs/Config", targetLlm: "main-llm" };
   }
   return null;
@@ -101,7 +123,8 @@ export function extractCodeChunksForTraining(relPath: string, content: string): 
 export function trainLlmsOnFiles(
   slug: string,
   files: Array<{ relativePath: string; content: string }>,
-  epochs = 2
+  epochs = 2,
+  sourceAttribution?: TrainingSourceAttribution
 ): ProjectTrainingReport {
   const t0 = Date.now();
   const safeEpochs = Math.max(1, Math.min(4, Math.floor(epochs)));
@@ -167,6 +190,9 @@ export function trainLlmsOnFiles(
 
   const factBody = [
     `Analyzed workspace project "${slug}" (${files.length} files).`,
+    sourceAttribution
+      ? `Source: ${sourceAttribution.repositoryUrl} (${sourceAttribution.licenseSpdxId}, revision ${sourceAttribution.revision}).`
+      : "",
     langSummaryText ? `Stack breakdown: ${langSummaryText}.` : "",
     mainSnippets.slice(0, 4).join(" | "),
   ]
@@ -193,6 +219,23 @@ export function trainLlmsOnFiles(
     totalParameters: fullStats.totalParameters,
     durationMs: Date.now() - t0,
   };
+}
+
+export async function trainLlmsOnGithubRepo(repoInput: string, epochs = 1): Promise<{
+  analysis: RepoAnalysis;
+  report: ProjectTrainingReport;
+  repositoryFileCount: number;
+  skippedFiles: number;
+}> {
+  const trainingData = await fetchGithubRepoTrainingData(repoInput);
+  const { analysis, files, repositoryFileCount, skippedFiles, licenseSpdxId, revision } = trainingData;
+  const slug = `github-${analysis.owner}-${analysis.name}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+  const report = trainLlmsOnFiles(slug, files, epochs, {
+    repositoryUrl: analysis.url,
+    licenseSpdxId,
+    revision,
+  });
+  return { analysis, report, repositoryFileCount, skippedFiles };
 }
 
 export function trainLlmsOnWorkspaceProject(slug: string, epochs = 2): ProjectTrainingReport | null {
